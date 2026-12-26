@@ -1,7 +1,6 @@
 import {
   DEFAULT_SETTINGS,
-  formatBytes,
-  formatSpeed,
+  describeTransfer,
   formatEta,
   formatRelativeTime,
   extractDomain,
@@ -98,6 +97,10 @@ let visibleLimit = 80;
 
 const activeNodeMap = new Map();
 const historyNodeMap = new Map();
+const addedOrder = new Map();
+const heldPauses = new Set();
+const completionTimers = new Map();
+const pendingTransfers = new Set();
 let toastTimer = null;
 
 function cleanMajorMinorVersion(rawVer = '') {
@@ -144,7 +147,10 @@ function applyStaticTranslations() {
   if (dom.btnCopyExtId) dom.btnCopyExtId.textContent = t('btnCopyExtId');
   dom.btnReconnect.textContent = t('btnReconnect');
 
-  dom.inputSearch.placeholder = t('placeholderSearch').replace(/\s*\([^)]*\)\s*$/, '');
+  dom.inputSearch.placeholder = t('placeholderSearch');
+  dom.selectCategory.setAttribute('aria-label', t('labelCategory'));
+  document.getElementById('label-details').textContent = t('showDetails');
+  document.getElementById('cached-notice').textContent = t('cachedNotice');
   dom.btnClearSearch.title = t('tipClearSearch');
 
   dom.tabLabelAll.textContent = t('tabAll');
@@ -170,6 +176,8 @@ function showFeedback(text) {
 
 function resolveHostFeedback(res) {
   if (!res) return '';
+  // Older native hosts acknowledged the posted command without checking its result.
+  if (res.code === 'task_paused' && !res.snapshot) return t('msgPauseRequested');
   if (res.code) {
     const key = `code_${res.code}`;
     const translated = t(key, { detail: res.message || '' });
@@ -180,18 +188,32 @@ function resolveHostFeedback(res) {
   return res.message || '';
 }
 
+const pendingActions = new Set();
+
 async function callHostAction(payload) {
+  if (!currentState.connected) {
+    showFeedback(t('hostDisconnected'));
+    return { ok: false };
+  }
+  const key = `${payload.action}:${payload.taskId ?? ''}`;
+  if (pendingActions.has(key)) return { ok: false };
+  pendingActions.add(key);
   try {
     const res = await chrome.runtime.sendMessage({
       type: 'IDM_HOST_ACTION',
       payload
     });
     const feedback = resolveHostFeedback(res);
-    if (feedback) showFeedback(feedback);
+    // An in-place state change already confirms the action. A toast here would
+    // obscure the controls of the last transfer in the viewport.
+    const confirmed = res?.ok && res.snapshot && ['task_paused', 'task_resumed'].includes(res.code);
+    if (feedback && !confirmed) showFeedback(feedback);
     return res;
   } catch (err) {
     showFeedback(err?.message || 'Error');
     return { ok: false };
+  } finally {
+    pendingActions.delete(key);
   }
 }
 
@@ -219,12 +241,15 @@ function syncSettingsControls() {
   dom.selectTheme.value = currentSettings.theme || 'auto';
   dom.chkSilentAdd.checked = !!currentSettings.silentAdd;
   dom.setInPageToast.checked = !!currentSettings.inPageToast;
+  dom.setOnlyChrome.disabled = !currentSettings.inPageToast;
   dom.setOnlyChrome.checked = !!currentSettings.onlyChromeToast;
   dom.setDesktopNotify.checked = !!currentSettings.desktopNotification;
 }
 
 function translateLastResult(raw = '') {
   if (!raw) return '';
+  const httpError = raw.match(/HTTP\/\d+(?:\.\d+)?\s+([45]\d\d)\b/i);
+  if (httpError) return t('noteHttpError', { status: httpError[1] });
   if (/cancelled by user/i.test(raw)) return t('noteCancelled');
   if (/time\s*out/i.test(raw)) return t('noteTimeout');
   if (/cannot connect/i.test(raw)) return t('noteCannotConnect');
@@ -239,16 +264,20 @@ function renderHeaderAndCounts() {
   dom.statusText.classList.remove('is-active');
   dom.statusText.title = '';
 
-  if (!currentState.connected) {
+  const offline = !currentState.connected;
+  const connecting = offline && !currentState.hostError;
+  for (const btn of [dom.btnToggleAdd, dom.btnSubmitAdd, dom.btnOpenDir, dom.btnOpenIdm]) {
+    btn.disabled = offline;
+  }
+  dom.disconnectBanner.classList.toggle('hidden', !offline || connecting);
+  document.getElementById('cached-notice').classList.toggle('hidden', !snap?.tasks?.length);
+  document.getElementById('disconnect-details').classList.toggle('hidden', !currentState.hostError);
+  document.getElementById('disconnect-error').textContent = currentState.hostError || '';
+  dom.disconnectReason.textContent = t('disconnectGuide');
+  if (offline) {
     dom.statusDot.className = 'status-led';
-    dom.statusText.textContent = t('hostDisconnected');
-    dom.disconnectBanner.classList.remove('hidden');
-    const guide = t('disconnectGuide');
-    dom.disconnectReason.textContent = currentState.hostError
-      ? `${t('disconnectReasonPrefix', { reason: currentState.hostError })} ${guide}`
-      : guide;
+    dom.statusText.textContent = t(connecting ? 'connectingHost' : 'hostDisconnected');
   } else {
-    dom.disconnectBanner.classList.add('hidden');
     if (env?.running) {
       dom.statusDot.className = 'status-led online';
       const cleanVer = cleanMajorMinorVersion(env.version);
@@ -289,7 +318,42 @@ function renderHeaderAndCounts() {
 
   const incTab = dom.primaryTabs.querySelector('[data-filter="incomplete"]');
   if (incTab) {
-    incTab.classList.toggle('has-active', activeCount > 0);
+    incTab.classList.toggle('has-active', !offline && activeCount > 0);
+  }
+}
+
+function isExpanded(task) {
+  return activeFilter === 'incomplete' || task.state === 'downloading' ||
+    (task.state === 'paused' && heldPauses.has(task.id)) || completionTimers.has(task.id);
+}
+
+function updateTransferOrder(tasks) {
+  const ids = new Set(tasks.map(item => item.id));
+  for (const id of addedOrder.keys()) {
+    if (!ids.has(id)) {
+      addedOrder.delete(id);
+      heldPauses.delete(id);
+      clearTimeout(completionTimers.get(id));
+      completionTimers.delete(id);
+    }
+  }
+
+  for (const item of tasks) {
+    const { id, state } = item;
+    // Some IDM snapshots change timestamps on resume. Keep the original sort
+    // key while this panel is open, using task ID to break ties.
+    if (!addedOrder.has(id)) addedOrder.set(id, Number(item.addedAt) || 0);
+    const previous = activeNodeMap.get(id)?.taskSnapshot;
+    if (state !== 'paused' && !pendingTransfers.has(id)) heldPauses.delete(id);
+    if (state !== 'completed' && completionTimers.has(id)) {
+      clearTimeout(completionTimers.get(id));
+      completionTimers.delete(id);
+    } else if (state === 'completed' && previous && previous.state !== 'completed' && !completionTimers.has(id)) {
+      completionTimers.set(id, setTimeout(() => {
+        completionTimers.delete(id);
+        renderTaskList();
+      }, 2000));
+    }
   }
 }
 
@@ -298,7 +362,7 @@ function getFilteredTasks() {
   const q = searchQuery.trim().toLowerCase();
 
   const filtered = tasks.filter((item) => {
-    if (activeFilter === 'incomplete' && item.state === 'completed') return false;
+    if (activeFilter === 'incomplete' && item.state === 'completed' && !completionTimers.has(item.id)) return false;
     if (activeFilter === 'chrome' && !(item.fromBrowser || item.fromChrome || item.sourceBrowser)) return false;
     if (activeCategory !== 'all' && normalizeCategoryKey(item) !== activeCategory) return false;
 
@@ -309,37 +373,218 @@ function getFilteredTasks() {
     return true;
   });
 
-  // Only actively transferring tasks float above chronological history
   filtered.sort((a, b) => {
-    const aAct = a.state === 'downloading' ? 1 : 0;
-    const bAct = b.state === 'downloading' ? 1 : 0;
-    if (aAct !== bAct) return bAct - aAct;
-    return b.id - a.id;
+    return Number(isExpanded(b)) - Number(isExpanded(a)) ||
+      addedOrder.get(b.id) - addedOrder.get(a.id) || b.id - a.id;
   });
 
   return filtered;
 }
 
 function wireCopyButton(btn, getTask) {
-  btn.addEventListener('click', async (e) => {
-    e.stopPropagation();
+  btn.addEventListener('click', async () => {
     const task = getTask();
     if (!task?.url) return;
     try {
       await navigator.clipboard.writeText(task.url);
       btn.classList.add('copied');
-      btn.innerHTML = ICONS.check;
+      btn.querySelector('svg').outerHTML = ICONS.check;
       btn.title = t('tipCopied');
       showFeedback(t('msgLinkCopied'));
       setTimeout(() => {
         btn.classList.remove('copied');
-        btn.innerHTML = ICONS.copy;
+        btn.querySelector('svg').outerHTML = ICONS.copy;
         btn.title = t('tipCopyLink');
       }, 1300);
     } catch {
       showFeedback(t('msgCopyFailed'));
     }
   });
+}
+
+const compactRows = window.matchMedia('(max-width: 399px)');
+
+function setFileName(el, task) {
+  const name = task.fileName || `#${task.id}`;
+  if (el.textContent !== name) {
+    // Keep the version and extension readable when the leading text is clipped.
+    const suffix = name.match(/[^_.\s-]{1,6}\.[a-z0-9]{1,6}$/iu)?.[0];
+    if (suffix && name.length > 18) {
+      const start = document.createElement('span');
+      const end = document.createElement('span');
+      start.textContent = name.slice(0, -suffix.length);
+      end.textContent = suffix;
+      el.replaceChildren(start, end);
+    } else {
+      el.textContent = name;
+    }
+  }
+  el.title = task.savePath ? `${name}\n${t('tipSavedAt', { path: task.savePath })}` : name;
+}
+
+function sourcePage(task) {
+  if (!task.sourcePageUrl) return null;
+  try {
+    const source = new URL(task.sourcePageUrl);
+    if (['http:', 'https:'].includes(source.protocol) && source.href !== task.url) return source;
+  } catch {
+    // A download URL alone is not a link to a referring page.
+  }
+  return null;
+}
+
+function wireTaskRow(entry) {
+  const { root, refs } = entry;
+  root.addEventListener('dblclick', (e) => {
+    if (!refs.name.contains(e.target)) return;
+    const task = entry.taskSnapshot;
+    if (task.state === 'completed' && !task.fileExists) return;
+    callHostAction({ action: task.state === 'completed' ? 'open_file' : 'open_idm', taskId: task.id });
+  });
+  root.addEventListener('click', (e) => {
+    if (e.detail > 1 && e.target.closest('button, a')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+}
+
+function closeActions() {
+  document.querySelector('.action-menu:popover-open')?.hidePopover();
+}
+
+document.getElementById('list-scroll').addEventListener('scroll', closeActions);
+window.addEventListener('resize', closeActions);
+compactRows.addEventListener('change', renderTaskList);
+
+function addOverflow(container, buttons) {
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'act-icon more-btn';
+  trigger.title = t('moreActions');
+  trigger.setAttribute('aria-label', trigger.title);
+  trigger.textContent = '⋯';
+  const menu = document.createElement('div');
+  menu.className = 'action-menu';
+  menu.popover = 'auto';
+  trigger.popoverTargetElement = menu;
+  for (const btn of buttons) {
+    const label = document.createElement('span');
+    label.textContent = btn.dataset.label;
+    btn.appendChild(label);
+    menu.appendChild(btn);
+  }
+  menu.addEventListener('beforetoggle', (e) => {
+    if (e.newState !== 'open') return;
+    const rect = trigger.getBoundingClientRect();
+    const below = innerHeight - rect.bottom >= rect.top;
+    menu.style.right = `${Math.max(8, innerWidth - rect.right)}px`;
+    menu.style.top = below ? `${rect.bottom + 4}px` : 'auto';
+    menu.style.bottom = below ? 'auto' : `${innerHeight - rect.top + 4}px`;
+    menu.style.maxHeight = `${Math.max(rect.top, innerHeight - rect.bottom) - 12}px`;
+  });
+  menu.addEventListener('toggle', () => {
+    if (menu.matches(':popover-open')) menu.querySelector('button:enabled')?.focus({ preventScroll: true });
+  });
+  menu.addEventListener('click', (e) => {
+    if (e.target.closest('button')) menu.hidePopover();
+  });
+  container.append(trigger, menu);
+}
+
+async function toggleTransfer(entry) {
+  const { id, state } = entry.taskSnapshot;
+  if (pendingTransfers.has(id)) return;
+  const pause = state === 'downloading';
+  // The new snapshot can arrive before the action response.
+  if (pause && activeFilter !== 'incomplete') heldPauses.add(id);
+  pendingTransfers.add(id);
+  updateToggle(entry);
+  try {
+    const result = await callHostAction({ action: pause ? 'pause_task' : 'resume_task', taskId: id });
+    if ((pause && !result?.ok) || (!pause && result?.ok)) heldPauses.delete(id);
+  } finally {
+    pendingTransfers.delete(id);
+    renderTaskList();
+  }
+}
+
+function updateToggle(entry) {
+  const { id, state } = entry.taskSnapshot;
+  const toggle = entry.refs.controls.querySelector('.transfer-toggle');
+  if (!toggle) return;
+  const pause = state === 'downloading';
+  const busy = pendingTransfers.has(id);
+  const label = t(pause ? 'btnPauseTask' : 'btnResumeInIdm');
+  toggle.setAttribute('aria-busy', String(busy));
+  toggle.setAttribute('aria-disabled', String(busy || !currentState.connected));
+  if (toggle.getAttribute('aria-label') !== label) {
+    toggle.setAttribute('aria-label', label);
+    toggle.title = t(pause ? 'tipPauseTask' : 'tipResumeTask');
+    toggle.innerHTML = pause ? ICONS.pause : ICONS.play;
+    toggle.append(label);
+  }
+}
+
+function patchActions(entry, compact = false, source = sourcePage(entry.taskSnapshot)) {
+  const { taskSnapshot: task, refs } = entry;
+  const canCopy = /^(https?|ftp):\/\//i.test(task.url || '');
+  const kind = ['completed', 'queued'].includes(task.state) ? task.state : 'transfer';
+  const mode = [t.locale, kind, kind === 'completed' && task.fileExists, currentState.connected, compact, canCopy, source?.href].join('|');
+  if (entry.actionMode === mode) {
+    updateToggle(entry);
+    return;
+  }
+  entry.actionMode = mode;
+  const container = refs.controls;
+  container.replaceChildren();
+
+  function button(icon, label, tip, action, primary = false) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = primary ? 'act-pill' : 'act-icon';
+    btn.title = tip;
+    btn.dataset.label = label;
+    btn.setAttribute('aria-label', label);
+    if (icon) btn.innerHTML = ICONS[icon];
+    if (primary) btn.append(label);
+    if (action) {
+      btn.disabled = !currentState.connected;
+      btn.addEventListener('click', () => callHostAction({ action, taskId: task.id }));
+    }
+    return btn;
+  }
+
+  const secondary = [];
+  if (task.state === 'completed') {
+    const open = button(null, t('btnOpenFile'), t(task.fileExists ? 'tipOpenFile' : 'tipFileMissing'), 'open_file', true);
+    if (!task.fileExists) open.disabled = true;
+    container.append(open);
+    secondary.push(button('folder', t('btnRevealFolder'), t('tipRevealFolder'), 'reveal_file'));
+  } else if (task.state === 'queued') {
+    container.append(button('idmWindow', t('btnViewInIdm'), t('tipLocateInIdm'), 'open_idm', true));
+  } else {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'act-pill transfer-toggle';
+    toggle.disabled = !currentState.connected;
+    toggle.addEventListener('click', () => toggleTransfer(entry));
+    container.append(toggle);
+    updateToggle(entry);
+    secondary.push(button('idmWindow', t('btnViewInIdm'), t('tipLocateInIdm'), 'open_idm'));
+  }
+  if (canCopy) {
+    const copy = button('copy', t('tipCopyLink'), t('tipCopyLink'));
+    wireCopyButton(copy, () => entry.taskSnapshot);
+    secondary.push(copy);
+  }
+  if (source) {
+    const link = button('external', t('openSource'), t('tipOpenSourcePage', { url: source.href }));
+    link.addEventListener('click', () => chrome.tabs.create({ url: source.href }));
+    secondary.push(link);
+  }
+  if (compact && secondary.length > 1) addOverflow(container, secondary);
+  else container.append(...secondary);
 }
 
 // Tier 1 Builder: Active / Incomplete Transfer Module (shown for active downloads & in Incomplete tab)
@@ -359,9 +604,9 @@ function buildActiveModule(taskId) {
       <div class="tm-telemetry">
         <span class="tm-bytes"></span>
         <span class="tm-rate hidden"></span>
-        <span class="tm-eta hidden"></span>
         <span class="tm-note hidden"></span>
       </div>
+      <span class="tm-eta hidden"></span>
       <div class="tm-controls"></div>
     </div>
   `;
@@ -383,10 +628,7 @@ function buildActiveModule(taskId) {
     }
   };
 
-  root.addEventListener('dblclick', () => {
-    const item = entry.taskSnapshot;
-    if (item) callHostAction({ action: 'open_idm', taskId: item.id });
-  });
+  wireTaskRow(entry);
 
   return entry;
 }
@@ -394,51 +636,37 @@ function buildActiveModule(taskId) {
 function patchActiveModule(entry, task) {
   entry.taskSnapshot = task;
   const { root, refs } = entry;
-  const isDownloading = task.state === 'downloading';
-  const isError = task.state === 'error';
-
-  root.classList.toggle('is-downloading', isDownloading);
-  root.classList.toggle('is-error', isError);
+  const view = describeTransfer(task, t, currentState.connected);
+  const isDownloading = view.state === 'downloading';
+  root.dataset.state = view.state;
 
   const catKey = normalizeCategoryKey(task);
   const kindMeta = getFileKindMeta(task.fileName, catKey);
   refs.stamp.textContent = kindMeta.label;
   refs.stamp.dataset.kind = kindMeta.kind;
 
-  refs.name.textContent = task.fileName || `#${task.id}`;
-  refs.name.title = task.savePath
-    ? `${task.fileName}\n${t('tipSavedAt', { path: task.savePath })}`
-    : task.fileName;
+  setFileName(refs.name, task);
+  refs.figure.textContent = view.state === 'completed' ? t('stateCompleted') : view.label;
+  refs.meterFill.style.width = `${view.progress}%`;
+  refs.bytes.textContent = view.size;
 
-  const pctNum = Math.max(0, Math.min(100, Number(task.progress) || 0));
-  if (isDownloading) {
-    refs.figure.textContent = pctNum > 0 ? `${pctNum.toFixed(1)}%` : t('stateDownloading');
-  } else if (isError) {
-    refs.figure.textContent = t('stateError');
-  } else if (task.state === 'queued') {
-    refs.figure.textContent = t('stateQueued');
-  } else {
-    refs.figure.textContent = pctNum > 0
-      ? t('statePausedPct', { pct: pctNum.toFixed(1) })
-      : t('statePaused');
-  }
-
-  refs.meterFill.className = `tm-meter-fill ${(isDownloading || pctNum > 0) ? 'has-pct' : ''}`.trim();
-  refs.meterFill.style.width = `${pctNum}%`;
-
-  const unknownLbl = t('unknownSize');
-  if (task.totalBytes > 0 && task.downloadedBytes > 0 && task.downloadedBytes < task.totalBytes) {
-    refs.bytes.textContent = `${formatBytes(task.downloadedBytes, '0 B')} / ${formatBytes(task.totalBytes, unknownLbl)}`;
-  } else {
-    refs.bytes.textContent = formatBytes(task.totalBytes, unknownLbl);
+  if (view.state === 'completed') {
+    refs.rate.classList.add('hidden');
+    refs.eta.classList.add('hidden');
+    refs.note.classList.add('hidden');
+    // Don't replace Pause with an executable Open button under the pointer.
+    refs.controls.replaceChildren();
+    entry.actionMode = '';
+    return;
   }
 
   if (isDownloading) {
-    const spd = formatSpeed(task.speedBytesPerSec, task.liveSpeedText);
+    const spd = view.speed;
     const eta = formatEta(task.etaText, t);
     refs.rate.textContent = spd;
     refs.rate.classList.toggle('hidden', !spd);
     refs.eta.textContent = eta ? t('etaLeft', { eta }) : '';
+    refs.eta.title = refs.eta.textContent;
     refs.eta.classList.toggle('hidden', !eta);
     refs.note.classList.add('hidden');
   } else {
@@ -446,90 +674,28 @@ function patchActiveModule(entry, task) {
     refs.eta.classList.add('hidden');
     const note = translateLastResult(task.lastResult);
     refs.note.textContent = note;
-    refs.note.title = note;
+    refs.note.title = task.lastResult || note;
     refs.note.classList.toggle('hidden', !note);
   }
 
-  const hasUrl = /^https?:\/\/|^ftp:\/\//i.test(task.url || '');
-  const hasSource = /^https?:\/\//i.test(task.sourcePageUrl || '');
-  const nextMode = `${t.locale}|${task.state}|${hasUrl ? 1 : 0}|${hasSource ? 1 : 0}`;
-
-  if (entry.actionMode !== nextMode) {
-    entry.actionMode = nextMode;
-    refs.controls.innerHTML = '';
-
-    // Single calm tactile verb button (Pause when active, Resume when paused/error) — zero clashing solid blue fill
-    const toggleBtn = document.createElement('button');
-    toggleBtn.type = 'button';
-    toggleBtn.className = 'act-pill';
-    if (isDownloading) {
-      toggleBtn.innerHTML = `${ICONS.pause}<span>${t('btnPauseTask')}</span>`;
-      toggleBtn.title = t('tipPauseTask');
-      toggleBtn.addEventListener('click', () => {
-        callHostAction({ action: 'pause_task', taskId: entry.taskSnapshot.id });
-      });
-    } else {
-      toggleBtn.innerHTML = `${ICONS.play}<span>${t('btnResumeInIdm')}</span>`;
-      toggleBtn.title = t('tipResumeTask');
-      toggleBtn.addEventListener('click', () => {
-        callHostAction({ action: 'resume_task', taskId: entry.taskSnapshot.id });
-      });
-    }
-    refs.controls.appendChild(toggleBtn);
-
-    // Uniform icon buttons: Locate in IDM, Copy URL, Open Source Page
-    const idmBtn = document.createElement('button');
-    idmBtn.type = 'button';
-    idmBtn.className = 'act-icon';
-    idmBtn.innerHTML = ICONS.idmWindow;
-    idmBtn.title = t('tipLocateInIdm');
-    idmBtn.addEventListener('click', () => {
-      callHostAction({ action: 'open_idm', taskId: entry.taskSnapshot.id });
-    });
-    refs.controls.appendChild(idmBtn);
-
-    if (hasUrl) {
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'act-icon';
-      copyBtn.innerHTML = ICONS.copy;
-      copyBtn.title = t('tipCopyLink');
-      wireCopyButton(copyBtn, () => entry.taskSnapshot);
-      refs.controls.appendChild(copyBtn);
-    }
-
-    if (hasSource) {
-      const srcBtn = document.createElement('button');
-      srcBtn.type = 'button';
-      srcBtn.className = 'act-icon';
-      srcBtn.innerHTML = ICONS.external;
-      srcBtn.title = t('tipOpenSourcePage', { url: entry.taskSnapshot.sourcePageUrl });
-      srcBtn.addEventListener('click', () => {
-        chrome.tabs.create({ url: entry.taskSnapshot.sourcePageUrl });
-      });
-      refs.controls.appendChild(srcBtn);
-    }
-  }
+  patchActions(entry);
 }
 
 // Tier 2 Builder: High-Density Chronological Ledger Row (Completed + Historical Paused/Error in All tab)
 function buildHistoryRow(taskId) {
   const root = document.createElement('article');
   root.className = 'ledger-row';
+  root.tabIndex = 0;
   root.dataset.taskId = String(taskId);
 
   root.innerHTML = `
     <div class="file-stamp"></div>
-    <div class="lr-main">
-      <div class="lr-title-line">
-        <span class="lr-name"></span>
-        <span class="lr-missing-tag hidden"></span>
-      </div>
-      <div class="lr-meta-line">
-        <span class="lr-size"></span>
-        <a class="lr-domain hidden" target="_blank" rel="noopener noreferrer"></a>
-        <span class="lr-browser hidden"></span>
-      </div>
+    <div class="lr-name"></div>
+    <div class="lr-meta-line">
+      <span class="lr-missing-tag hidden"></span>
+      <span class="lr-size"></span>
+      <a class="lr-domain hidden" target="_blank" rel="noopener noreferrer"></a>
+      <span class="lr-browser hidden"></span>
     </div>
     <div class="lr-tail">
       <span class="lr-time"></span>
@@ -549,17 +715,14 @@ function buildHistoryRow(taskId) {
       domain: root.querySelector('.lr-domain'),
       browser: root.querySelector('.lr-browser'),
       time: root.querySelector('.lr-time'),
-      actions: root.querySelector('.lr-actions')
+      controls: root.querySelector('.lr-actions')
     }
   };
 
-  root.addEventListener('dblclick', () => {
-    const item = entry.taskSnapshot;
-    if (!item) return;
-    if (item.state === 'completed' && item.fileExists) {
-      callHostAction({ action: 'open_file', taskId: item.id });
-    } else if (item.state !== 'completed') {
-      callHostAction({ action: 'open_idm', taskId: item.id });
+  wireTaskRow(entry);
+  root.addEventListener('keydown', (e) => {
+    if (e.target === root && e.key === 'Enter' && !e.repeat) {
+      refs.controls.querySelector('.act-pill:enabled')?.click();
     }
   });
 
@@ -579,51 +742,34 @@ function patchHistoryRow(entry, task) {
   refs.stamp.textContent = kindMeta.label;
   refs.stamp.dataset.kind = kindMeta.kind;
 
-  refs.name.textContent = task.fileName || `#${task.id}`;
-  refs.name.title = task.savePath
-    ? `${task.fileName}\n${t('tipSavedAt', { path: task.savePath })}`
-    : task.fileName;
-
-  // Inline exception tag (only for missing completed files or paused/error tasks in chronological view)
-  refs.missingTag.className = 'lr-missing-tag hidden';
-  if (isMissing) {
-    refs.missingTag.textContent = t('stateMissing');
-    refs.missingTag.classList.remove('hidden');
-  } else if (!isCompleted) {
-    const pctNum = Math.max(0, Math.min(100, Number(task.progress) || 0));
-    if (task.state === 'error') {
-      refs.missingTag.textContent = t('stateError');
-      refs.missingTag.classList.add('is-error');
-    } else {
-      refs.missingTag.textContent = pctNum > 0
-        ? t('statePausedPct', { pct: pctNum.toFixed(1) })
-        : t('statePaused');
-      refs.missingTag.classList.add('is-paused');
+  setFileName(refs.name, task);
+  root.setAttribute('aria-label', refs.name.textContent);
+  const view = describeTransfer(task, t, currentState.connected);
+  root.dataset.state = view.state;
+  refs.missingTag.textContent = isMissing ? t('stateMissing') : view.label;
+  refs.missingTag.classList.toggle('hidden', isCompleted && !isMissing);
+  refs.missingTag.title = isCompleted ? '' : translateLastResult(task.lastResult);
+  if (refs.size.title !== view.size) {
+    const [partial, total] = view.size.split(' / ');
+    refs.size.textContent = total || partial;
+    if (total) {
+      const prefix = document.createElement('span');
+      prefix.textContent = `${partial} / `;
+      refs.size.prepend(prefix);
     }
-    refs.missingTag.classList.remove('hidden');
+    refs.size.title = view.size;
   }
 
-  const unknownLbl = t('unknownSize');
-  if (!isCompleted && task.totalBytes > 0 && task.downloadedBytes > 0 && task.downloadedBytes < task.totalBytes) {
-    refs.size.textContent = `${formatBytes(task.downloadedBytes, '0 B')} / ${formatBytes(task.totalBytes, unknownLbl)}`;
+  const source = sourcePage(task);
+  const domain = source?.hostname || extractDomain(task.host, task.url);
+  refs.domain.textContent = domain;
+  refs.domain.classList.toggle('hidden', !domain);
+  if (source) {
+    refs.domain.href = source.href;
+    refs.domain.title = t('tipOpenSourcePage', { url: source.href });
   } else {
-    refs.size.textContent = formatBytes(task.totalBytes, unknownLbl);
-  }
-
-  const domain = extractDomain(task.host, task.sourcePageUrl || task.url);
-  if (domain) {
-    refs.domain.textContent = domain;
-    const linkTarget = task.sourcePageUrl || task.url || '';
-    if (/^https?:\/\//i.test(linkTarget)) {
-      refs.domain.href = linkTarget;
-      refs.domain.title = t('tipOpenSourcePage', { url: linkTarget });
-    } else {
-      refs.domain.removeAttribute('href');
-      refs.domain.title = domain;
-    }
-    refs.domain.classList.remove('hidden');
-  } else {
-    refs.domain.classList.add('hidden');
+    refs.domain.removeAttribute('href');
+    refs.domain.title = domain;
   }
 
   const browserLabel = task.sourceBrowser && task.sourceBrowser !== 'Chrome' ? task.sourceBrowser : '';
@@ -637,84 +783,7 @@ function patchHistoryRow(entry, task) {
   refs.time.textContent = formatRelativeTime(task.addedAt, task.dateAddedText, t);
   refs.time.title = task.dateAddedText || '';
 
-  const hasUrl = /^https?:\/\/|^ftp:\/\//i.test(task.url || '');
-  const hasSource = /^https?:\/\//i.test(task.sourcePageUrl || '');
-  const nextMode = `${t.locale}|${isCompleted ? 'done' : 'inc'}|${task.fileExists ? 1 : 0}|${hasUrl ? 1 : 0}|${hasSource ? 1 : 0}`;
-
-  if (entry.actionMode !== nextMode) {
-    entry.actionMode = nextMode;
-    refs.actions.innerHTML = '';
-
-    if (isCompleted) {
-      const openBtn = document.createElement('button');
-      openBtn.type = 'button';
-      openBtn.className = 'act-pill';
-      openBtn.textContent = t('btnOpenFile');
-      openBtn.disabled = !task.fileExists;
-      openBtn.title = task.fileExists ? t('tipOpenFile') : t('tipFileMissing');
-      openBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        callHostAction({ action: 'open_file', taskId: entry.taskSnapshot.id });
-      });
-      refs.actions.appendChild(openBtn);
-
-      const dirBtn = document.createElement('button');
-      dirBtn.type = 'button';
-      dirBtn.className = 'act-icon';
-      dirBtn.innerHTML = ICONS.folder;
-      dirBtn.title = t('tipRevealFolder');
-      dirBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        callHostAction({ action: 'reveal_file', taskId: entry.taskSnapshot.id });
-      });
-      refs.actions.appendChild(dirBtn);
-    } else {
-      const resumeBtn = document.createElement('button');
-      resumeBtn.type = 'button';
-      resumeBtn.className = 'act-pill';
-      resumeBtn.innerHTML = `${ICONS.play}<span>${t('btnResumeInIdm')}</span>`;
-      resumeBtn.title = t('tipResumeTask');
-      resumeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        callHostAction({ action: 'resume_task', taskId: entry.taskSnapshot.id });
-      });
-      refs.actions.appendChild(resumeBtn);
-
-      const idmBtn = document.createElement('button');
-      idmBtn.type = 'button';
-      idmBtn.className = 'act-icon';
-      idmBtn.innerHTML = ICONS.idmWindow;
-      idmBtn.title = t('tipLocateInIdm');
-      idmBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        callHostAction({ action: 'open_idm', taskId: entry.taskSnapshot.id });
-      });
-      refs.actions.appendChild(idmBtn);
-    }
-
-    if (hasUrl) {
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'act-icon';
-      copyBtn.innerHTML = ICONS.copy;
-      copyBtn.title = t('tipCopyLink');
-      wireCopyButton(copyBtn, () => entry.taskSnapshot);
-      refs.actions.appendChild(copyBtn);
-    }
-
-    if (hasSource) {
-      const srcBtn = document.createElement('button');
-      srcBtn.type = 'button';
-      srcBtn.className = 'act-icon';
-      srcBtn.innerHTML = ICONS.external;
-      srcBtn.title = t('tipOpenSourcePage', { url: entry.taskSnapshot.sourcePageUrl });
-      srcBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        chrome.tabs.create({ url: entry.taskSnapshot.sourcePageUrl });
-      });
-      refs.actions.appendChild(srcBtn);
-    }
-  }
+  patchActions(entry, compactRows.matches, source);
 }
 
 function syncKeyedList(containerEl, nodeMap, items, buildFn, patchFn) {
@@ -751,10 +820,7 @@ function renderTaskList() {
   const ledgerItems = [];
 
   for (const item of visible) {
-    // In 'incomplete' tab, show all incomplete items as expanded transfer modules.
-    // In 'all' / 'chrome' tabs, ONLY actively transferring ('downloading') items float in the top stage;
-    // historical paused/cancelled tasks stay in chronological order inside the compact ledger!
-    if (item.state === 'downloading' || (activeFilter === 'incomplete' && item.state !== 'completed')) {
+    if (isExpanded(item)) {
       stageItems.push(item);
     } else {
       ledgerItems.push(item);
@@ -766,7 +832,7 @@ function renderTaskList() {
 
   syncKeyedList(dom.historyList, historyNodeMap, ledgerItems, buildHistoryRow, patchHistoryRow);
 
-  if (filtered.length === 0) {
+  if (filtered.length === 0 && (currentState.connected || currentState.snapshot?.tasks?.length)) {
     dom.emptyState.classList.remove('hidden');
     if (searchQuery.trim() || activeCategory !== 'all') {
       dom.emptyTitle.textContent = t('emptySearchTitle');
@@ -791,6 +857,7 @@ function renderTaskList() {
 }
 
 function renderAll() {
+  updateTransferOrder(currentState.snapshot?.tasks || []);
   renderHeaderAndCounts();
   renderTaskList();
 }
@@ -918,8 +985,11 @@ if (dom.btnCopyExtId) {
 }
 
 dom.btnReconnect.addEventListener('click', async () => {
+  dom.btnReconnect.disabled = true;
   dom.statusText.textContent = t('msgReconnecting');
-  const res = await chrome.runtime.sendMessage({ type: 'IDM_UI_RECONNECT' });
+  const res = await chrome.runtime.sendMessage({ type: 'IDM_UI_RECONNECT' }).catch(() => null);
+  dom.btnReconnect.disabled = false;
+  renderHeaderAndCounts();
   if (res?.ok) {
     showFeedback(t('msgReconnected'));
   } else {
@@ -937,6 +1007,7 @@ dom.inputSearch.addEventListener('input', () => {
   searchQuery = dom.inputSearch.value;
   syncSearchIndicator();
   visibleLimit = 80;
+  document.getElementById('list-scroll').scrollTop = 0;
   renderTaskList();
 });
 
@@ -951,6 +1022,7 @@ dom.selectCategory.addEventListener('change', () => {
   activeCategory = dom.selectCategory.value || 'all';
   dom.selectCategory.classList.toggle('is-filtered', activeCategory !== 'all');
   visibleLimit = 80;
+  document.getElementById('list-scroll').scrollTop = 0;
   renderTaskList();
 });
 
@@ -960,6 +1032,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     dom.inputSearch.focus();
   } else if (e.key === 'Escape') {
+    if (document.querySelector('.action-menu:popover-open')) return;
     if (document.activeElement === dom.inputSearch && dom.inputSearch.value) {
       dom.inputSearch.value = '';
       searchQuery = '';
@@ -976,12 +1049,16 @@ document.addEventListener('keydown', (e) => {
 
 dom.primaryTabs.addEventListener('click', (e) => {
   const btn = e.target.closest('.nav-tab');
-  if (!btn) return;
+  if (!btn || btn.dataset.filter === activeFilter) return;
+  heldPauses.clear();
+  for (const timer of completionTimers.values()) clearTimeout(timer);
+  completionTimers.clear();
   activeFilter = btn.dataset.filter || 'all';
   for (const el of dom.primaryTabs.querySelectorAll('.nav-tab')) {
     el.classList.toggle('active', el === btn);
   }
   visibleLimit = 80;
+  document.getElementById('list-scroll').scrollTop = 0;
   renderTaskList();
 });
 
