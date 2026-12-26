@@ -1,6 +1,9 @@
 {
   "extName": {
-    "message": "IDM Download Bridge"
+    "message": "IDM 下载中心"
+  },
+  "shortName": {
+    "message": "IDM 下载中心"
   },
   "extDescription": {
     "message": "在 Chrome 中实时同步查看与管理 IDM 下载任务：实时进度条、网页悬浮下载卡片、一键打开文件与目录定位。"

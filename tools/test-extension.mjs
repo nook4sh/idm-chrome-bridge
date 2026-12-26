@@ -57,7 +57,7 @@ for (const loc of locales) {
   const chromeLocaleFile = path.join(distDir, '_locales', loc, 'messages.json');
   assert.ok(fs.existsSync(chromeLocaleFile), `Missing Chrome _locales/${loc}/messages.json`);
   const chromeMsgs = JSON.parse(fs.readFileSync(chromeLocaleFile, 'utf8'));
-  for (const mk of ['extName', 'extDescription', 'actionTitle']) {
+  for (const mk of ['extName', 'shortName', 'extDescription', 'actionTitle']) {
     assert.ok(chromeMsgs[mk]?.message?.length > 0, `Missing ${mk} in _locales/${loc}/messages.json`);
   }
 

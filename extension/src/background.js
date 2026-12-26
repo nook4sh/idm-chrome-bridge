@@ -483,8 +483,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === 'IDM_HOST_ACTION') {
     sendHostRequest(msg.payload || {}).then((res) => {
-      if (msg.payload?.action === 'add_download') {
-        setTimeout(() => sendHostRequest({ action: 'get_snapshot', limit: 300 }), 450);
+      const act = msg.payload?.action;
+      if (act === 'add_download' || act === 'resume_task' || act === 'pause_task') {
+        setTimeout(() => sendHostRequest({ action: 'get_snapshot', limit: 300 }), 350);
+        setTimeout(() => sendHostRequest({ action: 'get_snapshot', limit: 300 }), 1100);
       }
       sendResponse(res);
     });

@@ -11,6 +11,9 @@ import {
 import { createTranslator } from './i18n.js';
 
 const ICONS = {
+  play: '<svg viewBox="0 0 24 24" width="10.5" height="10.5" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" width="10.5" height="10.5" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+  idmWindow: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M12 12v4.5m0 0-1.8-1.8M12 16.5l1.8-1.8"/></svg>',
   folder: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
   copy: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
   check: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
@@ -93,9 +96,15 @@ let activeCategory = 'all'; // all | app | archive | video | audio | doc | other
 let searchQuery = '';
 let visibleLimit = 80;
 
-const activeNodeMap = new Map();  // taskId -> { root, refs, actionMode, taskSnapshot }
-const historyNodeMap = new Map(); // taskId -> { root, refs, actionMode, taskSnapshot }
+const activeNodeMap = new Map();
+const historyNodeMap = new Map();
 let toastTimer = null;
+
+function cleanMajorMinorVersion(rawVer = '') {
+  if (!rawVer) return '';
+  const m = rawVer.match(/(\d+\.\d+)/);
+  return m ? m[1] : rawVer.replace(/^v/i, '').replace(/\s*Full$/i, '').trim();
+}
 
 function applyTheme(themeSetting) {
   const mode = ['light', 'dark', 'auto'].includes(themeSetting) ? themeSetting : 'auto';
@@ -225,8 +234,10 @@ function translateLastResult(raw = '') {
 function renderHeaderAndCounts() {
   const snap = currentState.snapshot;
   const env = snap?.env;
+  const isSidePanel = document.body.dataset.view === 'sidepanel';
 
   dom.statusText.classList.remove('is-active');
+  dom.statusText.title = '';
 
   if (!currentState.connected) {
     dom.statusDot.className = 'status-led';
@@ -240,12 +251,18 @@ function renderHeaderAndCounts() {
     dom.disconnectBanner.classList.add('hidden');
     if (env?.running) {
       dom.statusDot.className = 'status-led online';
-      const ver = env.version ? env.version.replace(/\s*Full$/i, '') : '';
+      const cleanVer = cleanMajorMinorVersion(env.version);
+      if (env.version) dom.statusText.title = `IDM ${env.version}`;
+
       if (env.activeCount > 0) {
         dom.statusText.textContent = t('statusDownloading', { count: env.activeCount });
         dom.statusText.classList.add('is-active');
+      } else if (isSidePanel) {
+        dom.statusText.textContent = cleanVer
+          ? t('statusRunningVer', { ver: cleanVer })
+          : t('statusRunning');
       } else {
-        dom.statusText.textContent = ver || t('statusRunning');
+        dom.statusText.textContent = cleanVer ? `IDM ${cleanVer}` : t('statusRunning');
       }
     } else if (env?.installed) {
       dom.statusDot.className = 'status-led standby';
@@ -292,6 +309,7 @@ function getFilteredTasks() {
     return true;
   });
 
+  // Only actively transferring tasks float above chronological history
   filtered.sort((a, b) => {
     const aAct = a.state === 'downloading' ? 1 : 0;
     const bAct = b.state === 'downloading' ? 1 : 0;
@@ -324,7 +342,7 @@ function wireCopyButton(btn, getTask) {
   });
 }
 
-// Tier 1 Builder: Active & Interrupted Transfer Module
+// Tier 1 Builder: Active / Incomplete Transfer Module (shown for active downloads & in Incomplete tab)
 function buildActiveModule(taskId) {
   const root = document.createElement('article');
   root.className = 'transfer-module';
@@ -440,34 +458,35 @@ function patchActiveModule(entry, task) {
     entry.actionMode = nextMode;
     refs.controls.innerHTML = '';
 
-    const locateBtn = document.createElement('button');
-    locateBtn.type = 'button';
-    locateBtn.className = isDownloading ? 'act-pill' : 'act-pill primary';
-    locateBtn.textContent = isDownloading ? t('btnViewInIdm') : t('btnResumeInIdm');
-    locateBtn.title = t('tipLocateInIdm');
-    locateBtn.addEventListener('click', () => {
+    // Single calm tactile verb button (Pause when active, Resume when paused/error) — zero clashing solid blue fill
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'act-pill';
+    if (isDownloading) {
+      toggleBtn.innerHTML = `${ICONS.pause}<span>${t('btnPauseTask')}</span>`;
+      toggleBtn.title = t('tipPauseTask');
+      toggleBtn.addEventListener('click', () => {
+        callHostAction({ action: 'pause_task', taskId: entry.taskSnapshot.id });
+      });
+    } else {
+      toggleBtn.innerHTML = `${ICONS.play}<span>${t('btnResumeInIdm')}</span>`;
+      toggleBtn.title = t('tipResumeTask');
+      toggleBtn.addEventListener('click', () => {
+        callHostAction({ action: 'resume_task', taskId: entry.taskSnapshot.id });
+      });
+    }
+    refs.controls.appendChild(toggleBtn);
+
+    // Uniform icon buttons: Locate in IDM, Copy URL, Open Source Page
+    const idmBtn = document.createElement('button');
+    idmBtn.type = 'button';
+    idmBtn.className = 'act-icon';
+    idmBtn.innerHTML = ICONS.idmWindow;
+    idmBtn.title = t('tipLocateInIdm');
+    idmBtn.addEventListener('click', () => {
       callHostAction({ action: 'open_idm', taskId: entry.taskSnapshot.id });
     });
-    refs.controls.appendChild(locateBtn);
-
-    if (!isDownloading && hasUrl) {
-      const retryBtn = document.createElement('button');
-      retryBtn.type = 'button';
-      retryBtn.className = 'act-pill';
-      retryBtn.textContent = t('btnRetryDownload');
-      retryBtn.title = t('tipRetryDownload');
-      retryBtn.addEventListener('click', () => {
-        const cur = entry.taskSnapshot;
-        callHostAction({
-          action: 'add_download',
-          url: cur.url,
-          referer: cur.referer || cur.sourcePageUrl || '',
-          fileName: cur.fileName || '',
-          silent: currentSettings.silentAdd
-        });
-      });
-      refs.controls.appendChild(retryBtn);
-    }
+    refs.controls.appendChild(idmBtn);
 
     if (hasUrl) {
       const copyBtn = document.createElement('button');
@@ -493,7 +512,7 @@ function patchActiveModule(entry, task) {
   }
 }
 
-// Tier 2 Builder: High-Density Completed Ledger Row
+// Tier 2 Builder: High-Density Chronological Ledger Row (Completed + Historical Paused/Error in All tab)
 function buildHistoryRow(taskId) {
   const root = document.createElement('article');
   root.className = 'ledger-row';
@@ -536,8 +555,11 @@ function buildHistoryRow(taskId) {
 
   root.addEventListener('dblclick', () => {
     const item = entry.taskSnapshot;
-    if (item && item.fileExists) {
+    if (!item) return;
+    if (item.state === 'completed' && item.fileExists) {
       callHostAction({ action: 'open_file', taskId: item.id });
+    } else if (item.state !== 'completed') {
+      callHostAction({ action: 'open_idm', taskId: item.id });
     }
   });
 
@@ -547,7 +569,8 @@ function buildHistoryRow(taskId) {
 function patchHistoryRow(entry, task) {
   entry.taskSnapshot = task;
   const { root, refs } = entry;
-  const isMissing = !task.fileExists;
+  const isCompleted = task.state === 'completed';
+  const isMissing = isCompleted && !task.fileExists;
 
   root.classList.toggle('is-missing', isMissing);
 
@@ -561,14 +584,31 @@ function patchHistoryRow(entry, task) {
     ? `${task.fileName}\n${t('tipSavedAt', { path: task.savePath })}`
     : task.fileName;
 
+  // Inline exception tag (only for missing completed files or paused/error tasks in chronological view)
+  refs.missingTag.className = 'lr-missing-tag hidden';
   if (isMissing) {
     refs.missingTag.textContent = t('stateMissing');
     refs.missingTag.classList.remove('hidden');
-  } else {
-    refs.missingTag.classList.add('hidden');
+  } else if (!isCompleted) {
+    const pctNum = Math.max(0, Math.min(100, Number(task.progress) || 0));
+    if (task.state === 'error') {
+      refs.missingTag.textContent = t('stateError');
+      refs.missingTag.classList.add('is-error');
+    } else {
+      refs.missingTag.textContent = pctNum > 0
+        ? t('statePausedPct', { pct: pctNum.toFixed(1) })
+        : t('statePaused');
+      refs.missingTag.classList.add('is-paused');
+    }
+    refs.missingTag.classList.remove('hidden');
   }
 
-  refs.size.textContent = formatBytes(task.totalBytes, t('unknownSize'));
+  const unknownLbl = t('unknownSize');
+  if (!isCompleted && task.totalBytes > 0 && task.downloadedBytes > 0 && task.downloadedBytes < task.totalBytes) {
+    refs.size.textContent = `${formatBytes(task.downloadedBytes, '0 B')} / ${formatBytes(task.totalBytes, unknownLbl)}`;
+  } else {
+    refs.size.textContent = formatBytes(task.totalBytes, unknownLbl);
+  }
 
   const domain = extractDomain(task.host, task.sourcePageUrl || task.url);
   if (domain) {
@@ -586,7 +626,6 @@ function patchHistoryRow(entry, task) {
     refs.domain.classList.add('hidden');
   }
 
-  // Only show browser origin tag when non-Chrome (e.g. Edge / Brave / Firefox) to avoid redundant noise
   const browserLabel = task.sourceBrowser && task.sourceBrowser !== 'Chrome' ? task.sourceBrowser : '';
   if (browserLabel) {
     refs.browser.textContent = browserLabel;
@@ -600,34 +639,58 @@ function patchHistoryRow(entry, task) {
 
   const hasUrl = /^https?:\/\/|^ftp:\/\//i.test(task.url || '');
   const hasSource = /^https?:\/\//i.test(task.sourcePageUrl || '');
-  const nextMode = `${t.locale}|${task.fileExists ? 1 : 0}|${hasUrl ? 1 : 0}|${hasSource ? 1 : 0}`;
+  const nextMode = `${t.locale}|${isCompleted ? 'done' : 'inc'}|${task.fileExists ? 1 : 0}|${hasUrl ? 1 : 0}|${hasSource ? 1 : 0}`;
 
   if (entry.actionMode !== nextMode) {
     entry.actionMode = nextMode;
     refs.actions.innerHTML = '';
 
-    const openBtn = document.createElement('button');
-    openBtn.type = 'button';
-    openBtn.className = 'act-pill';
-    openBtn.textContent = t('btnOpenFile');
-    openBtn.disabled = !task.fileExists;
-    openBtn.title = task.fileExists ? t('tipOpenFile') : t('tipFileMissing');
-    openBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      callHostAction({ action: 'open_file', taskId: entry.taskSnapshot.id });
-    });
-    refs.actions.appendChild(openBtn);
+    if (isCompleted) {
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'act-pill';
+      openBtn.textContent = t('btnOpenFile');
+      openBtn.disabled = !task.fileExists;
+      openBtn.title = task.fileExists ? t('tipOpenFile') : t('tipFileMissing');
+      openBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        callHostAction({ action: 'open_file', taskId: entry.taskSnapshot.id });
+      });
+      refs.actions.appendChild(openBtn);
 
-    const dirBtn = document.createElement('button');
-    dirBtn.type = 'button';
-    dirBtn.className = 'act-icon';
-    dirBtn.innerHTML = ICONS.folder;
-    dirBtn.title = t('tipRevealFolder');
-    dirBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      callHostAction({ action: 'reveal_file', taskId: entry.taskSnapshot.id });
-    });
-    refs.actions.appendChild(dirBtn);
+      const dirBtn = document.createElement('button');
+      dirBtn.type = 'button';
+      dirBtn.className = 'act-icon';
+      dirBtn.innerHTML = ICONS.folder;
+      dirBtn.title = t('tipRevealFolder');
+      dirBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        callHostAction({ action: 'reveal_file', taskId: entry.taskSnapshot.id });
+      });
+      refs.actions.appendChild(dirBtn);
+    } else {
+      const resumeBtn = document.createElement('button');
+      resumeBtn.type = 'button';
+      resumeBtn.className = 'act-pill';
+      resumeBtn.innerHTML = `${ICONS.play}<span>${t('btnResumeInIdm')}</span>`;
+      resumeBtn.title = t('tipResumeTask');
+      resumeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        callHostAction({ action: 'resume_task', taskId: entry.taskSnapshot.id });
+      });
+      refs.actions.appendChild(resumeBtn);
+
+      const idmBtn = document.createElement('button');
+      idmBtn.type = 'button';
+      idmBtn.className = 'act-icon';
+      idmBtn.innerHTML = ICONS.idmWindow;
+      idmBtn.title = t('tipLocateInIdm');
+      idmBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        callHostAction({ action: 'open_idm', taskId: entry.taskSnapshot.id });
+      });
+      refs.actions.appendChild(idmBtn);
+    }
 
     if (hasUrl) {
       const copyBtn = document.createElement('button');
@@ -684,20 +747,24 @@ function renderTaskList() {
   const filtered = getFilteredTasks();
   const visible = filtered.slice(0, visibleLimit);
 
-  const activeItems = [];
-  const completedItems = [];
+  const stageItems = [];
+  const ledgerItems = [];
+
   for (const item of visible) {
-    if (item.state === 'completed') {
-      completedItems.push(item);
+    // In 'incomplete' tab, show all incomplete items as expanded transfer modules.
+    // In 'all' / 'chrome' tabs, ONLY actively transferring ('downloading') items float in the top stage;
+    // historical paused/cancelled tasks stay in chronological order inside the compact ledger!
+    if (item.state === 'downloading' || (activeFilter === 'incomplete' && item.state !== 'completed')) {
+      stageItems.push(item);
     } else {
-      activeItems.push(item);
+      ledgerItems.push(item);
     }
   }
 
-  syncKeyedList(dom.activeList, activeNodeMap, activeItems, buildActiveModule, patchActiveModule);
-  dom.activeList.classList.toggle('hidden', activeItems.length === 0);
+  syncKeyedList(dom.activeList, activeNodeMap, stageItems, buildActiveModule, patchActiveModule);
+  dom.activeList.classList.toggle('hidden', stageItems.length === 0);
 
-  syncKeyedList(dom.historyList, historyNodeMap, completedItems, buildHistoryRow, patchHistoryRow);
+  syncKeyedList(dom.historyList, historyNodeMap, ledgerItems, buildHistoryRow, patchHistoryRow);
 
   if (filtered.length === 0) {
     dom.emptyState.classList.remove('hidden');

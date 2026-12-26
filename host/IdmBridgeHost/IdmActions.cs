@@ -8,6 +8,10 @@ public static class IdmActions
 {
     private const int SW_SHOW = 5;
     private const int SW_RESTORE = 9;
+    private const uint WM_COMMAND = 0x0111;
+    private const int IDM_CMD_STOP_DOWNLOAD = 32774;
+    private const int IDM_CMD_DOWNLOAD_NOW = 32776;
+
     private const uint LVM_GETITEMCOUNT = 0x1004;
     private const uint LVM_ENSUREVISIBLE = 0x1013;
     private const uint LVM_SETITEMSTATE = 0x102B;
@@ -32,6 +36,9 @@ public static class IdmActions
 
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
@@ -302,13 +309,58 @@ public static class IdmActions
         return name;
     }
 
-    private static void TrySelectTaskRowInListView(uint pid, IntPtr hLv, int targetTaskId)
+    public static (bool Ok, string Code, string Message) ResumeTask(
+        IdmRegistryReader reader,
+        IdmLiveMonitor monitor,
+        string exePath,
+        int taskId)
+    {
+        var probe = monitor.ProbeLiveIdm();
+        if (probe.MainWnd != IntPtr.Zero && probe.ListViewHwnd != IntPtr.Zero && probe.Pid > 0)
+        {
+            if (TrySelectTaskRowInListView(probe.Pid, probe.ListViewHwnd, taskId))
+            {
+                PostMessage(probe.MainWnd, WM_COMMAND, (IntPtr)IDM_CMD_DOWNLOAD_NOW, IntPtr.Zero);
+                return (true, "task_resumed", $"Resumed task #{taskId} in IDM");
+            }
+        }
+
+        // Fallback if IDM is not running yet: re-dispatch task URL or wake IDM
+        var task = reader.ReadSingleTask(taskId);
+        if (task is not null && !string.IsNullOrWhiteSpace(task.Url))
+        {
+            return AddDownload(task.Url, task.Referer, task.FileName, null, null, silent: true, exePath);
+        }
+
+        return OpenIdmWindow(monitor, exePath, taskId);
+    }
+
+    public static (bool Ok, string Code, string Message) PauseTask(
+        IdmLiveMonitor monitor,
+        int taskId)
+    {
+        var probe = monitor.ProbeLiveIdm();
+        if (probe.MainWnd == IntPtr.Zero || probe.ListViewHwnd == IntPtr.Zero || probe.Pid == 0)
+        {
+            return (false, "err_idm_not_running", "IDM is not currently running");
+        }
+
+        if (!TrySelectTaskRowInListView(probe.Pid, probe.ListViewHwnd, taskId))
+        {
+            return (false, "err_task_not_found", $"Task #{taskId} not found in IDM list");
+        }
+
+        PostMessage(probe.MainWnd, WM_COMMAND, (IntPtr)IDM_CMD_STOP_DOWNLOAD, IntPtr.Zero);
+        return (true, "task_paused", $"Paused task #{taskId} in IDM");
+    }
+
+    private static bool TrySelectTaskRowInListView(uint pid, IntPtr hLv, int targetTaskId)
     {
         int rows = SendMessage(hLv, LVM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32();
-        if (rows <= 0) return;
+        if (rows <= 0) return false;
 
         IntPtr hProc = OpenProcess(PROCESS_ACCESS, false, pid);
-        if (hProc == IntPtr.Zero) return;
+        if (hProc == IntPtr.Zero) return false;
 
         try
         {
@@ -318,7 +370,7 @@ public static class IdmActions
             int lParamOffset = is32 ? 32 : 40;
 
             IntPtr mem = VirtualAllocEx(hProc, IntPtr.Zero, 256, MEM_COMMIT_RESERVE, PAGE_READWRITE);
-            if (mem == IntPtr.Zero) return;
+            if (mem == IntPtr.Zero) return false;
 
             try
             {
@@ -352,7 +404,9 @@ public static class IdmActions
                     WriteProcessMemory(hProc, mem, buf, (uint)structSize, out _);
                     SendMessage(hLv, LVM_SETITEMSTATE, (IntPtr)matchedRow, mem);
                     SendMessage(hLv, LVM_ENSUREVISIBLE, (IntPtr)matchedRow, IntPtr.Zero);
+                    return true;
                 }
+                return false;
             }
             finally
             {

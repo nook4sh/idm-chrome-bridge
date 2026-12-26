@@ -1,11 +1,14 @@
 {
   "extName": {
-    "message": "IDM Download Bridge"
+    "message": "IDM ダウンロード"
+  },
+  "shortName": {
+    "message": "IDM ダウンロード"
   },
   "extDescription": {
     "message": "Chrome 内で IDM のダウンロードをリアルタイム同期・管理：進捗バー、ページ内フローティング通知、ファイルやフォルダの即時オープン。"
   },
   "actionTitle": {
-    "message": "IDM ダウンロードセンター"
+    "message": "IDM ダウンロード"
   }
 }

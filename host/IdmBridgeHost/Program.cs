@@ -251,6 +251,25 @@ public static class Program
                 return new OutboundMessage { Type = "response", RequestId = req.RequestId, Ok = ok, Code = code, Message = msg };
             }
 
+            case "resume_task":
+            {
+                if (!req.TaskId.HasValue)
+                    return ErrorResponse(req.RequestId, "err_missing_param", "Missing taskId");
+
+                var snap = CaptureSnapshot(maxCompletedTasks: 1);
+                (bool ok, string code, string msg) = IdmActions.ResumeTask(RegistryReader, LiveMonitor, snap.Env.ExePath, req.TaskId.Value);
+                return new OutboundMessage { Type = "response", RequestId = req.RequestId, Ok = ok, Code = code, Message = msg };
+            }
+
+            case "pause_task":
+            {
+                if (!req.TaskId.HasValue)
+                    return ErrorResponse(req.RequestId, "err_missing_param", "Missing taskId");
+
+                (bool ok, string code, string msg) = IdmActions.PauseTask(LiveMonitor, req.TaskId.Value);
+                return new OutboundMessage { Type = "response", RequestId = req.RequestId, Ok = ok, Code = code, Message = msg };
+            }
+
             case "add_download":
             {
                 var snap = CaptureSnapshot(maxCompletedTasks: 1);
