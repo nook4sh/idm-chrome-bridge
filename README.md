@@ -9,7 +9,7 @@
 
 View and manage your **Internet Download Manager (IDM)** queue directly inside **Google Chrome** and Chromium-based browsers (Edge, Brave, Vivaldi) — without constantly switching back to the desktop IDM window.
 
-When IDM intercepts a browser download, Chrome's built-in download bubble shows nothing. **IDM Download Bridge** fills that gap with real-time progress streaming, an optional glassmorphic in-page download HUD, a dockable Side Panel, and instant file actions.
+When IDM intercepts a browser download, Chrome's built-in download bubble shows nothing. **IDM Download Bridge** fills that gap with real-time progress streaming, an optional in-page download HUD, a dockable Side Panel, and instant file actions.
 
 ---
 
@@ -23,16 +23,17 @@ When IDM intercepts a browser download, Chrome's built-in download bubble shows 
 - **In-Page Floating Download HUD (Shadow DOM)**
   - When a new download is captured by IDM, a non-intrusive floating progress card appears in the top-right corner of the active tab (isolated inside a Shadow Root so page styles never collide). Once finished, click **Open** or **Folder** right from the page.
 - **Toolbar Popup & Dockable Side Panel**
-  - Open as a fast toolbar popup or pin it to Chrome's **Side Panel** alongside your tabs.
+  - Use the toolbar popup or open Chrome's **Side Panel** alongside your tabs. In narrow panels, the **⋯** button shows additional actions.
   - Filter by **All / Incomplete / Browser**, file categories (**Apps, Archives, Video, Audio, Docs, Other**), and instant keyword search (`/` shortcut).
   - Live toolbar badge displays active download percentage (`48%`, `2↓`) and completion indicator (`✓`).
 - **Bidirectional File & IDM Control**
-  - **Open File** (or double-click any completed card) and **Show in Explorer** (`explorer.exe /select`).
-  - **Resume / Locate in IDM**: wakes IDM from the system tray and automatically scrolls to and highlights the exact task row.
+  - **Open File** (or double-click the name of a completed file) and **Show in Explorer** (`explorer.exe /select`).
+  - **Pause and resume** downloads with IDM running. The bridge checks the task state before confirming the change. In **Incomplete**, tasks keep their positions and completed downloads stay visible for two seconds. In **All** and **Browser**, tasks you pause stay at the top until you switch tabs or close the panel.
+  - **Open IDM** brings the desktop app to the foreground and highlights the task when it is available in the IDM list.
   - **Send Links to IDM**: paste URLs in the `+` drawer or right-click any link/media on a web page (`Download Link with IDM`), forwarding `Referer` headers via IDM's `ICIDMLinkTransmitter` COM interface (with CLI fallback and optional silent-start mode).
 - **4-Language i18n & Adaptive Theme**
   - Built-in **English (`en`)**, **Simplified Chinese (`zh_CN`)**, **Traditional Chinese (`zh_TW`)**, and **Japanese (`ja`)** — follows your browser locale automatically or switches instantaneously in Settings.
-  - **System / Light / Dark** theme switcher.
+  - **System / Light / Dark** themes for the popup and side panel. The in-page card stays dark.
 - **Zero Background Daemon Required**
   - Powered by Chrome's standard **Native Messaging (`stdio`)** protocol. You never need to run a background server on startup or open local TCP ports — the browser spawns and terminates `idm-bridge-host.exe` automatically with no console window.
 
@@ -95,7 +96,7 @@ No Node.js, .NET SDK, or Administrator privileges required.
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 20 or newer (zero external npm packages required)
+- [Node.js](https://nodejs.org/) 20 or newer (no external npm packages needed for builds or core tests)
 - [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
 
 ### Build & Register
@@ -122,6 +123,10 @@ npm run build
 
 # Run extension unit/i18n tests and Native Messaging host protocol tests
 npm test
+
+# Optional browser regression tests (requires Chrome)
+npm ci
+npm run test:ui
 
 # Package a standalone self-contained release archive (release/*.zip)
 npm run package:release
@@ -161,7 +166,7 @@ idm-bridge-host.exe --uninstall
 | --- | --- |
 | `/` | Focus the search bar |
 | `Esc` | Clear active search query or close open drawers |
-| `Double-Click` (on card) | Open completed file (or focus incomplete task in IDM) |
+| `Double-click` a file name | Open completed file (or focus incomplete task in IDM) |
 
 ---
 
