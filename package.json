@@ -1,6 +1,6 @@
 {
   "name": "idm-chrome-bridge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "View and manage Internet Download Manager (IDM) downloads directly inside Chrome and Chromium browsers with real-time progress, floating HUD, and instant file actions.",
   "license": "MIT",
   "author": "Nook",

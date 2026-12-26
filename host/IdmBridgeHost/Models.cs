@@ -5,7 +5,7 @@ namespace IdmBridgeHost;
 public static class HostConstants
 {
     public const string HostName = "com.idm_chrome.bridge";
-    public const string HostVersion = "1.0.0";
+    public const string HostVersion = "1.1.0";
     public const string DefaultExtensionId = "mgcbijjpfhcplcmfhdchmneahbalbonp";
 }
 
