@@ -1,0 +1,23 @@
+# Node dependencies
+node_modules/
+
+# Extension build output
+extension/dist/
+
+# .NET build & publish outputs
+host/**/bin/
+host/**/obj/
+host/publish/
+host/publish_staging/
+
+# Packaged release archives
+release/
+
+# Local / OS / IDE files
+.DS_Store
+Thumbs.db
+*.user
+*.suo
+*.log
+.vs/
+.idea/

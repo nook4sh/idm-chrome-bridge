@@ -1,0 +1,40 @@
+{
+  "name": "idm-chrome-bridge",
+  "version": "1.0.0",
+  "description": "View and manage Internet Download Manager (IDM) downloads directly inside Chrome and Chromium browsers with real-time progress, floating HUD, and instant file actions.",
+  "license": "MIT",
+  "author": "Nook",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nook4sh/idm-chrome-bridge.git"
+  },
+  "homepage": "https://github.com/nook4sh/idm-chrome-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/nook4sh/idm-chrome-bridge/issues"
+  },
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "idm",
+    "internet-download-manager",
+    "native-messaging",
+    "download-manager",
+    "windows"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "generate": "node tools/generate-assets.mjs",
+    "build:ext": "node tools/build-extension.mjs",
+    "build:host": "dotnet publish host/IdmBridgeHost/IdmBridgeHost.csproj -c Release -o host/publish --nologo",
+    "build": "npm run generate && npm run build:ext && npm run build:host",
+    "test:ext": "node tools/test-extension.mjs",
+    "test:host": "node tools/test-native-host.mjs",
+    "test": "npm run test:ext && npm run test:host",
+    "install:host": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1",
+    "uninstall:host": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall.ps1",
+    "package:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1"
+  }
+}
