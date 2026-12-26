@@ -9,6 +9,7 @@ const rootDir = path.resolve(__dirname, '..');
 const keyFile = path.join(rootDir, 'extension', 'extension-key.json');
 const iconsDir = path.join(rootDir, 'extension', 'public', 'icons');
 
+fs.rmSync(iconsDir, { recursive: true, force: true });
 fs.mkdirSync(iconsDir, { recursive: true });
 
 function computeExtensionIdFromSpkiDer(spkiDerBuffer) {
@@ -104,55 +105,91 @@ function sdRoundedBox(px, py, cx, cy, hw, hh, r) {
   return outDist + inDist - r;
 }
 
-function sdSegment(px, py, ax, ay, bx, by) {
-  const pax = px - ax, pay = py - ay;
-  const bax = bx - ax, bay = by - ay;
-  const h = Math.max(0, Math.min(1, (pax * bax + pay * bay) / (bax * bax + bay * bay)));
-  return Math.hypot(pax - bax * h, pay - bay * h);
+function inRotatedBar(px, py, ax, ay, bx, by, halfThickness) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.hypot(dx, dy);
+  const ux = dx / len;
+  const uy = dy / len;
+  const rx = px - ax;
+  const ry = py - ay;
+  const proj = rx * ux + ry * uy;
+  const perp = Math.abs(-rx * uy + ry * ux);
+  return proj >= 0 && proj <= len && perp <= halfThickness;
 }
 
-// Machined Carbon Keycap + Crisp White Arrow + Signal Cobalt Transfer Meter
-function sampleIconPixel(nx, ny) {
-  const dOuter = sdRoundedBox(nx, ny, 0.5, 0.5, 0.44, 0.44, 0.17);
-  if (dOuter > 0.004) return [0, 0, 0, 0];
+/**
+ * Precision Architectural Stamp Icon (Anodized Paper + Graphite Ink + Signal Cobalt)
+ * Matches the extension's `.file-stamp` & `.transfer-module` visual system:
+ * - Crisp warm-white Anodized Paper tile (#F7F7F5) with a sharp 1px Graphite border (#27272A)
+ *   so it reads crisply on BOTH light (#F1F3F4 / #FFFFFF) and dark (#202124) browser toolbars.
+ * - Sharp architectural Graphite Ink (#18181B) geometric chevron arrow (crisp mitered terminals,
+ *   zero bubbly round-cap strokes, zero gradients).
+ * - Signature bottom Signal Cobalt (#0055FF) segmented transfer track anchored flush across the
+ *   lower band of the stamp (mirroring the UI's file-stamp base bar & active progress meter).
+ */
+function sampleIconPixel(nx, ny, size) {
+  // Pixel-aligned outer bounds: leave 0.5px breathing room for clean AA at all sizes
+  const pad = size <= 16 ? 0.03 : 0.055;
+  const half = 0.5 - pad;
+  const radius = 0.165;
 
-  // Subtle vertical anodized graphite sheen (#222327 top -> #151619 bottom)
-  const v = Math.max(0, Math.min(1, (ny - 0.06) / 0.88));
-  let r = Math.round(34 * (1 - v) + 20 * v);
-  let g = Math.round(35 * (1 - v) + 21 * v);
-  let b = Math.round(39 * (1 - v) + 25 * v);
+  const dOuter = sdRoundedBox(nx, ny, 0.5, 0.5, half, half, radius);
+  if (dOuter > 0) return [0, 0, 0, 0];
 
-  // Crisp 1px inner rim highlight (#383A42) with smooth vertical falloff
-  if (dOuter > -0.036) {
-    const rimBoost = Math.round(14 + (1 - v) * 22);
-    r += rimBoost;
-    g += rimBoost;
-    b += rimBoost + 3;
+  // Crisp 1px structural border (#27272A)
+  const borderWidth = size <= 16 ? (1.05 / size) : Math.max(0.024, 1.25 / size);
+
+  // Continuous 1px Graphite structural bezel (#27272A) framing the entire stamp
+  if (dOuter > -borderWidth) {
+    return [39, 39, 42, 255];
   }
 
-  // White precision arrow
-  const stroke = 0.062;
-  const dShaft = sdSegment(nx, ny, 0.50, 0.22, 0.50, 0.56) - stroke;
-  const dLeft = sdSegment(nx, ny, 0.34, 0.43, 0.50, 0.59) - stroke;
-  const dRight = sdSegment(nx, ny, 0.66, 0.43, 0.50, 0.59) - stroke;
-  const dArrow = Math.min(dShaft, dLeft, dRight);
-
-  // Signal Cobalt (#2970FF) precision base meter bar
-  const dBar = sdRoundedBox(nx, ny, 0.50, 0.755, 0.22, 0.046, 0.038);
-
-  if (dBar < 0) {
-    return [41, 112, 255, 255];
+  // Bottom Signal Cobalt transfer band (flush inside the bezel, y >= 0.755)
+  const bandTop = 0.755;
+  if (ny >= bandTop) {
+    // Segmented IDM multi-connection progress split:
+    // Left 68%: Signal Cobalt (#0055FF), crisp divider, Right remainder: recessed track (#D4D4D8)
+    if (nx > 0.68 && nx < 0.715) {
+      return [39, 39, 42, 255]; // crisp 1px graphite divider tick
+    }
+    if (nx >= 0.715) {
+      return [212, 212, 216, 255]; // remaining meter track
+    }
+    return [0, 85, 255, 255]; // Signal Cobalt (#0055FF)
   }
 
-  if (dArrow < 0) {
-    return [246, 246, 248, 255];
+  // Crisp hairline rule separating the paper field and the bottom transfer meter
+  if (ny >= bandTop - Math.max(0.018, 1.0 / size)) {
+    return [39, 39, 42, 255];
   }
 
-  return [r, g, b, 255];
+  // Analytic razor-sharp 45-degree mitered arrow in Graphite Ink (#18181B)
+  const halfStem = size <= 16 ? 0.066 : 0.055;
+  const dx = Math.abs(nx - 0.5);
+  const tipCenterY = 0.545;
+  const wingHalfPerp = size <= 16 ? 0.062 : 0.052;
+  const wingHalfVert = wingHalfPerp * Math.SQRT2;
+
+  // Vertical stem extending cleanly into the chevron spine
+  const inStem = dx <= halfStem && ny >= 0.19 && ny <= tipCenterY;
+
+  // Exact 45-degree chevron with sharp bottom point and perpendicular outer terminals
+  const spineY = tipCenterY - dx;
+  const alongWing = dx + (tipCenterY - ny); // distance along 45-deg wing axis (* sqrt(2))
+  const wingMaxReach = 0.37;
+  const inChevron = Math.abs(ny - spineY) <= wingHalfVert && alongWing <= wingMaxReach && ny <= tipCenterY + wingHalfVert;
+
+  if (inStem || inChevron) {
+    return [24, 24, 27, 255]; // #18181B Graphite Ink
+  }
+
+  // Base surface: Anodized Paper (#F7F7F5)
+  return [247, 247, 245, 255];
 }
 
 function renderIconPng(size) {
-  const ss = 4;
+  const ss = 8; // 8x8 supersampling (64 samples/pixel) for razor-sharp diagonals
   const buf = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -161,7 +198,7 @@ function renderIconPng(size) {
         for (let sx = 0; sx < ss; sx++) {
           const nx = (x + (sx + 0.5) / ss) / size;
           const ny = (y + (sy + 0.5) / ss) / size;
-          const [pr, pg, pb, pa] = sampleIconPixel(nx, ny);
+          const [pr, pg, pb, pa] = sampleIconPixel(nx, ny, size);
           const alphaNorm = pa / 255;
           sr += pr * alphaNorm;
           sg += pg * alphaNorm;
@@ -186,7 +223,7 @@ function renderIconPng(size) {
 
 for (const size of [16, 32, 48, 128]) {
   const png = renderIconPng(size);
-  const outPath = path.join(iconsDir, `icon-${size}.png`);
+  const outPath = path.join(iconsDir, `bridge-${size}.png`);
   fs.writeFileSync(outPath, png);
   console.log(`[icon] Wrote ${outPath} (${png.length} bytes)`);
 }

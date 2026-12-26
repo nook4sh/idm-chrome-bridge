@@ -23,6 +23,15 @@ let lastStorageSaveTs = 0;
 let pendingStorageTimer = null;
 
 async function init() {
+  chrome.action.setIcon({
+    path: {
+      16: 'icons/bridge-16.png',
+      32: 'icons/bridge-32.png',
+      48: 'icons/bridge-48.png',
+      128: 'icons/bridge-128.png'
+    }
+  }).catch(() => {});
+
   const stored = await chrome.storage.local.get(['settings', 'cachedSnapshot']);
   if (stored.settings) {
     settings = { ...DEFAULT_SETTINGS, ...stored.settings };
@@ -233,7 +242,7 @@ function handleLifecycleEvent(eventType, task) {
       const t = createTranslator(settings.language);
       chrome.notifications.create(`idm-done-${task.id}-${Date.now()}`, {
         type: 'basic',
-        iconUrl: 'icons/icon-128.png',
+        iconUrl: 'icons/bridge-128.png',
         title: t('notifyCompleteTitle'),
         message: `${task.fileName} (${formatBytes(task.totalBytes, t('unknownSize'))})`
       });

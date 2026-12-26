@@ -39,7 +39,7 @@ for (const rel of ['popup.html', 'sidepanel.html', 'styles.css', 'background.js'
   assert.ok(fs.existsSync(path.join(distDir, rel)), `Missing dist asset: ${rel}`);
 }
 for (const size of [16, 32, 48, 128]) {
-  assert.ok(fs.existsSync(path.join(distDir, 'icons', `icon-${size}.png`)), `Missing icon-${size}.png`);
+  assert.ok(fs.existsSync(path.join(distDir, 'icons', `bridge-${size}.png`)), `Missing bridge-${size}.png`);
 }
 console.log('[test:ext] ✓ Verified Manifest V3 bundle assets');
 

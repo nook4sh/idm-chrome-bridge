@@ -40,7 +40,7 @@ for (const pubFile of ['popup.html', 'sidepanel.html', 'styles.css']) {
 }
 
 for (const size of [16, 32, 48, 128]) {
-  const iconName = `icon-${size}.png`;
+  const iconName = `bridge-${size}.png`;
   fs.copyFileSync(
     path.join(extDir, 'public', 'icons', iconName),
     path.join(distDir, 'icons', iconName)
