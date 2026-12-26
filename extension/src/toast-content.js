@@ -19,26 +19,6 @@
     closeTip: 'Dismiss'
   };
 
-  function formatBytes(bytes) {
-    const n = Number(bytes);
-    if (!Number.isFinite(n) || n <= 0) return '';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let i = 0;
-    let v = n;
-    while (v >= 1024 && i < units.length - 1) {
-      v /= 1024;
-      i++;
-    }
-    return `${v.toFixed(i === 0 ? 0 : (v >= 100 ? 1 : 2))} ${units[i]}`;
-  }
-
-  function formatSpeed(bps, liveText) {
-    if (liveText && liveText.trim()) return liveText.trim().replace(/\/sec\b/i, '/s');
-    const n = Number(bps);
-    if (!Number.isFinite(n) || n <= 0) return '';
-    return `${formatBytes(n)}/s`;
-  }
-
   function ensureMounted() {
     if (hostEl && document.documentElement.contains(hostEl)) return;
 
@@ -69,15 +49,17 @@
         background: #161618;
         color: #f2f2f4;
         border: 1px solid #2c2c31;
-        border-left: 2.5px solid #3b82ff;
-        border-radius: 7px;
+        border-left: 2.5px solid var(--state-color);
+        border-radius: 6px;
         padding: 10px 12px;
-        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.20);
         animation: hudEnter 0.16s ease-out;
       }
-      .toast-card.is-completed {
-        border-left-color: #22c55e;
-      }
+      .toast-card { --state-color: #a1a1aa; }
+      [data-state="downloading"] { --state-color: #3b82ff; }
+      [data-state="completed"] { --state-color: #22c55e; }
+      [data-state="paused"] { --state-color: #f59e0b; }
+      [data-state="error"] { --state-color: #ff7373; }
       @keyframes hudEnter {
         from { opacity: 0; transform: translateY(-6px); }
         to   { opacity: 1; transform: translateY(0); }
@@ -101,13 +83,10 @@
       .pct-readout {
         font-size: 11.5px;
         font-weight: 650;
-        color: #3b82ff;
+        color: var(--state-color);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
         flex-shrink: 0;
-      }
-      .toast-card.is-completed .pct-readout {
-        color: #22c55e;
       }
       .close-btn {
         all: unset;
@@ -118,7 +97,7 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        color: #71717a;
+        color: #a1a1aa;
         font-size: 14px;
         line-height: 1;
         flex-shrink: 0;
@@ -136,12 +115,8 @@
       }
       .bar-fill {
         height: 100%;
-        min-width: 5px;
-        background: #3b82ff;
+        background: var(--state-color);
         transition: width 0.35s ease;
-      }
-      .toast-card.is-completed .bar-fill {
-        background: #22c55e;
       }
       .meta-row {
         display: flex;
@@ -155,10 +130,9 @@
       .stats {
         display: flex;
         align-items: center;
-        gap: 8px;
+        flex-wrap: wrap;
+        gap: 3px 8px;
         white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
         min-width: 0;
       }
       .actions {
@@ -170,7 +144,8 @@
       .act-btn {
         all: unset;
         cursor: pointer;
-        height: 22px;
+        box-sizing: border-box;
+        height: 23px;
         padding: 0 8px;
         border-radius: 4.5px;
         font-size: 11px;
@@ -187,14 +162,15 @@
         background: #27272c;
         color: #ffffff;
       }
-      .act-btn.primary {
-        background: #3b82ff;
-        border-color: #3b82ff;
-        color: #ffffff;
+      .act-btn:focus-visible, .close-btn:focus-visible {
+        outline: 2px solid #75a8ff;
+        outline-offset: 1px;
       }
-      .act-btn.primary:hover {
-        background: #5b97ff;
-        border-color: #5b97ff;
+      .act-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+      .rate { color: #72a6ff; font-weight: 600; }
+      @media (prefers-reduced-motion: reduce) {
+        .toast-card { animation: none; }
+        .bar-fill { transition: none; }
       }
     `;
 
@@ -218,14 +194,14 @@
     }
   }
 
-  function scheduleCompletionAutoHide(taskId, entry) {
+  function scheduleAutoHide(taskId, entry) {
     if (entry.autoHideTimer) clearTimeout(entry.autoHideTimer);
-    if (entry.hovered) return;
+    if (entry.hovered || entry.el.matches(':focus-within')) return;
     entry.autoHideTimer = setTimeout(() => {
-      if (!entry.hovered) {
-        dismissCard(taskId, true);
+      if (!entry.hovered && !entry.el.matches(':focus-within')) {
+        dismissCard(taskId, entry.el.dataset.state === 'completed');
       }
-    }, 8000);
+    }, entry.el.dataset.state === 'completed' ? 8000 : 20000);
   }
 
   function createOrUpdateCard(task) {
@@ -260,18 +236,34 @@
       });
       card.addEventListener('mouseleave', () => {
         entry.hovered = false;
-        if (card.classList.contains('is-completed')) {
-          scheduleCompletionAutoHide(task.id, entry);
+        if (card.dataset.state !== 'downloading') {
+          scheduleAutoHide(task.id, entry);
         }
       });
 
+      card.addEventListener('focusin', () => clearTimeout(entry.autoHideTimer));
+      card.addEventListener('focusout', () => {
+        queueMicrotask(() => {
+          if (card.isConnected && card.dataset.state !== 'downloading') {
+            scheduleAutoHide(task.id, entry);
+          }
+        });
+      });
+      card.addEventListener('click', (e) => {
+        if (e.detail > 1) e.stopPropagation();
+      }, true);
       cardMap.set(task.id, entry);
       listEl.appendChild(card);
     }
 
     const card = entry.el;
     const isCompleted = task.state === 'completed';
-    card.classList.toggle('is-completed', isCompleted);
+    const changed = card.dataset.state !== task.state;
+    card.dataset.state = task.state;
+    if (changed) {
+      clearTimeout(entry.autoHideTimer);
+      if (task.state !== 'downloading') scheduleAutoHide(task.id, entry);
+    }
 
     const closeBtn = card.querySelector('.close-btn');
     const nameEl = card.querySelector('.filename');
@@ -281,44 +273,32 @@
     const actionsEl = card.querySelector('.actions');
 
     closeBtn.title = i18nStrings.closeTip;
+    closeBtn.setAttribute('aria-label', i18nStrings.closeTip);
     nameEl.textContent = task.fileName || `#${task.id}`;
-    nameEl.title = task.savePath || task.fileName || '';
+    nameEl.title = task.fileName || '';
 
-    const pct = isCompleted ? 100 : Math.max(0, Math.min(100, Number(task.progress) || 0));
-    pctEl.textContent = isCompleted ? '100%' : (pct > 0 ? `${pct.toFixed(1)}%` : '');
-    fillEl.style.width = `${isCompleted ? 100 : Math.max(2, pct)}%`;
+    pctEl.textContent = task.label;
+    fillEl.style.width = `${task.progress}%`;
 
-    statsEl.innerHTML = '';
-    if (isCompleted) {
-      const s1 = document.createElement('span');
-      s1.textContent = formatBytes(task.totalBytes) || i18nStrings.savedLocal;
-      statsEl.appendChild(s1);
-    } else {
-      const spd = formatSpeed(task.speedBytesPerSec, task.liveSpeedText);
-      if (spd) {
-        const sSpd = document.createElement('span');
-        sSpd.style.color = '#f4f4f5';
-        sSpd.textContent = spd;
-        statsEl.appendChild(sSpd);
-      }
-      if (task.totalBytes > 0) {
-        const sBytes = document.createElement('span');
-        sBytes.textContent = `${formatBytes(task.downloadedBytes) || '0 B'} / ${formatBytes(task.totalBytes)}`;
-        statsEl.appendChild(sBytes);
-      } else if (!spd) {
-        const sWait = document.createElement('span');
-        sWait.textContent = i18nStrings.connecting;
-        statsEl.appendChild(sWait);
-      }
+    statsEl.replaceChildren();
+    const bytes = document.createElement('span');
+    bytes.textContent = task.size;
+    statsEl.appendChild(bytes);
+    if (task.speed) {
+      const speed = document.createElement('span');
+      speed.className = 'rate';
+      speed.textContent = task.speed;
+      statsEl.appendChild(speed);
     }
 
-    const actionKey = `${isCompleted ? 'done' : 'active'}|${i18nStrings.open}|${i18nStrings.locateIdm}`;
+    const actionKey = `${isCompleted}|${task.fileExists}|${i18nStrings.locale}`;
     if (entry.lastActionKey !== actionKey) {
       entry.lastActionKey = actionKey;
       actionsEl.innerHTML = '';
       if (isCompleted) {
         const openBtn = document.createElement('button');
-        openBtn.className = 'act-btn primary';
+        openBtn.className = 'act-btn';
+        openBtn.disabled = task.fileExists === false;
         openBtn.textContent = i18nStrings.open;
         openBtn.addEventListener('click', () => {
           chrome.runtime.sendMessage({
@@ -340,7 +320,6 @@
 
         actionsEl.appendChild(openBtn);
         actionsEl.appendChild(dirBtn);
-        scheduleCompletionAutoHide(task.id, entry);
       } else {
         const idmBtn = document.createElement('button');
         idmBtn.className = 'act-btn';

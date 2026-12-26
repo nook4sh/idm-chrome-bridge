@@ -1,4 +1,4 @@
-import { NATIVE_HOST_NAME, DEFAULT_SETTINGS, formatBytes } from './shared.js';
+import { NATIVE_HOST_NAME, DEFAULT_SETTINGS, formatBytes, describeTransfer, transferProgress } from './shared.js';
 import { createTranslator, getToastBundle } from './i18n.js';
 
 let nativePort = null;
@@ -17,7 +17,8 @@ let bridgeState = {
 
 let settings = { ...DEFAULT_SETTINGS };
 
-const trackedToastTaskIds = new Map(); // taskId -> { addedAt, completedAt, dismissed }
+const trackedToastTaskIds = new Map();
+const toastTabs = new Set();
 let badgeSuccessClearTimer = null;
 let lastStorageSaveTs = 0;
 let pendingStorageTimer = null;
@@ -100,10 +101,6 @@ function connectNativeHost() {
   try {
     const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
     nativePort = port;
-    bridgeState.connected = true;
-    bridgeState.hostError = null;
-    reconnectDelayMs = 1500;
-
     port.onMessage.addListener(handleNativeMessage);
     port.onDisconnect.addListener(() => {
       const errMsg = chrome.runtime.lastError?.message || 'Native host disconnected';
@@ -119,6 +116,7 @@ function connectNativeHost() {
 
       updateBadge();
       broadcastStateToUi();
+      pushToastStateToTabs('disconnected');
       scheduleReconnect();
     });
   } catch (err) {
@@ -127,6 +125,7 @@ function connectNativeHost() {
     bridgeState.hostError = err?.message || String(err);
     updateBadge();
     broadcastStateToUi();
+    pushToastStateToTabs('disconnected');
     scheduleReconnect();
   }
 }
@@ -143,9 +142,6 @@ function scheduleReconnect() {
 
 function handleNativeMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
-
-  bridgeState.connected = true;
-  bridgeState.hostError = null;
 
   if (msg.type === 'response' && msg.requestId) {
     const pending = pendingRequests.get(msg.requestId);
@@ -187,6 +183,10 @@ function handleNativeMessage(msg) {
 }
 
 function applySnapshot(snapshot) {
+  // Cached records stay offline until a fresh snapshot arrives.
+  bridgeState.connected = true;
+  bridgeState.hostError = null;
+  reconnectDelayMs = 1500;
   bridgeState.snapshot = snapshot;
   bridgeState.lastUpdated = Date.now();
   updateBadge();
@@ -280,7 +280,8 @@ async function pushToastStateToTabs(eventType, focusTask = null) {
   const now = Date.now();
   const visibleTasks = [];
 
-  if (settings.inPageToast) {
+  const t = createTranslator(settings.language);
+  if (bridgeState.connected && settings.inPageToast) {
     const tasksById = new Map((bridgeState.snapshot.tasks || []).map((t) => [t.id, t]));
     for (const [id, meta] of trackedToastTaskIds.entries()) {
       if (meta.dismissed) {
@@ -294,20 +295,29 @@ async function pushToastStateToTabs(eventType, focusTask = null) {
         continue;
       }
 
+      if (settings.onlyChromeToast && !isBrowserOriginTask(item)) continue;
       if (item.state === 'completed') {
         if (!meta.completedAt) meta.completedAt = now;
         if (now - meta.completedAt > 15_000) {
           trackedToastTaskIds.delete(id);
           continue;
         }
-      } else if (item.state === 'paused' && now - meta.addedAt > 20_000) {
-        trackedToastTaskIds.delete(id);
-        continue;
+      } else if (item.state === 'downloading') {
+        meta.inactiveAt = null;
+      } else {
+        // Count from the pause or failure, even for long-running downloads.
+        meta.inactiveAt ??= now;
+        if (now - meta.inactiveAt > 20_000) {
+          trackedToastTaskIds.delete(id);
+          continue;
+        }
       }
 
       visibleTasks.push({
-        ...item,
-        toastCompletedAt: meta.completedAt
+        id: item.id,
+        fileName: item.fileName,
+        fileExists: item.fileExists,
+        ...describeTransfer(item, t)
       });
     }
   }
@@ -322,11 +332,19 @@ async function pushToastStateToTabs(eventType, focusTask = null) {
   };
 
   try {
-    const activeTabs = await chrome.tabs.query({ active: true });
+    const activeTabs = visibleTasks.length ? await chrome.tabs.query({ active: true }) : [];
+    const previous = new Set(toastTabs);
+    toastTabs.clear();
     for (const tab of activeTabs) {
       if (tab.id && tab.url && /^https?:\/\//i.test(tab.url)) {
+        toastTabs.add(tab.id);
+        previous.delete(tab.id);
         chrome.tabs.sendMessage(tab.id, payload).catch(() => {});
       }
+    }
+    // Clear stale meters only on tabs that previously displayed them.
+    for (const id of previous) {
+      chrome.tabs.sendMessage(id, { ...payload, tasks: [] }).catch(() => {});
     }
   } catch {
     // ignore restricted pages
@@ -337,7 +355,7 @@ function flashCompletedBadge() {
   if (badgeSuccessClearTimer) clearTimeout(badgeSuccessClearTimer);
   const activeCount = bridgeState.snapshot?.env?.activeCount || 0;
   if (activeCount === 0) {
-    chrome.action.setBadgeBackgroundColor({ color: '#10b981' });
+    chrome.action.setBadgeBackgroundColor({ color: '#16a34a' });
     chrome.action.setBadgeText({ text: '✓' });
     badgeSuccessClearTimer = setTimeout(() => {
       badgeSuccessClearTimer = null;
@@ -348,7 +366,7 @@ function flashCompletedBadge() {
 
 function updateBadge() {
   if (!bridgeState.connected) {
-    chrome.action.setBadgeBackgroundColor({ color: '#f59e0b' });
+    chrome.action.setBadgeBackgroundColor({ color: '#d97706' });
     chrome.action.setBadgeText({ text: '!' });
     return;
   }
@@ -361,8 +379,8 @@ function updateBadge() {
       clearTimeout(badgeSuccessClearTimer);
       badgeSuccessClearTimer = null;
     }
-    const pct = Math.round(activeTasks[0].progress || 0);
-    chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
+    const pct = Math.min(99, Math.round(transferProgress(activeTasks[0])));
+    chrome.action.setBadgeBackgroundColor({ color: '#0055ff' });
     chrome.action.setBadgeText({ text: pct > 0 ? `${pct}%` : '1↓' });
     return;
   }
@@ -372,7 +390,7 @@ function updateBadge() {
       clearTimeout(badgeSuccessClearTimer);
       badgeSuccessClearTimer = null;
     }
-    chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
+    chrome.action.setBadgeBackgroundColor({ color: '#0055ff' });
     chrome.action.setBadgeText({ text: `${activeTasks.length}↓` });
     return;
   }

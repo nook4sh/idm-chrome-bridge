@@ -61,7 +61,7 @@ export function formatRelativeTime(unixMs, fallbackText = '', t = null) {
     return t ? t('timeJustNow') : 'Just now';
   }
   if (diffSec >= 45 && diffSec < 3600) {
-    const n = Math.floor(diffSec / 60);
+    const n = Math.max(1, Math.floor(diffSec / 60));
     return t ? t('timeMinAgo', { n }) : `${n}m ago`;
   }
   if (diffSec >= 3600 && diffSec < 86400) {
@@ -80,6 +80,37 @@ export function formatRelativeTime(unixMs, fallbackText = '', t = null) {
     return t ? t('timeMonthDay', { m, d: day, hh, mm }) : `${pad(m)}-${pad(day)} ${hh}:${mm}`;
   }
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+}
+
+// Only the completed state may claim 100%, even if IDM rounds its live reading up.
+export function transferProgress(task) {
+  if (task.state === 'completed') return 100;
+  return Math.min(99.9, Math.max(0, Number(task.progress) || 0));
+}
+
+// The background sends the same localized presentation to the isolated page HUD.
+export function describeTransfer(task, t, connected = true) {
+  const state = !connected && task.state === 'downloading' ? 'offline' : task.state;
+  const progress = transferProgress(task);
+  const pct = progress.toFixed(1);
+  const labels = {
+    completed: '100%',
+    downloading: progress > 0 ? `${pct}%` : t('stateDownloading'),
+    queued: t('stateQueued'),
+    paused: progress > 0 ? t('statePausedPct', { pct }) : t('statePaused'),
+    error: t('stateError'),
+    offline: t('stateOffline')
+  };
+  const total = formatBytes(task.totalBytes, t('unknownSize'));
+  const partial = state !== 'completed' && task.downloadedBytes > 0;
+  const bytes = partial ? formatBytes(task.downloadedBytes) : total;
+  return {
+    state,
+    progress,
+    label: labels[state] || labels.paused,
+    size: partial && task.totalBytes > task.downloadedBytes ? `${bytes} / ${total}` : bytes,
+    speed: state === 'downloading' ? formatSpeed(task.speedBytesPerSec, task.liveSpeedText) : ''
+  };
 }
 
 export function extractDomain(urlOrHost, fallbackUrl = '') {

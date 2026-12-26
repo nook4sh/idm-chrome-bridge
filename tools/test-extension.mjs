@@ -8,6 +8,8 @@ import { MESSAGES, createTranslator, resolveLocale, getToastBundle } from '../ex
 import {
   formatBytes,
   formatSpeed,
+  describeTransfer,
+  transferProgress,
   formatEta,
   extractDomain,
   normalizeCategoryKey,
@@ -75,6 +77,15 @@ for (const loc of locales) {
   }
 
   const tr = createTranslator(loc);
+  assert.equal(tr('appTitle'), chromeMsgs.shortName.message);
+  assert.equal(describeTransfer({ state: 'queued' }, tr).label, tr('stateQueued'));
+  const active = { state: 'downloading', progress: 99.99, speedBytesPerSec: 1024 };
+  assert.equal(describeTransfer(active, tr).label, '99.9%');
+  assert.equal(describeTransfer(active, tr, false).label, tr('stateOffline'));
+  assert.equal(describeTransfer(active, tr, false).speed, '');
+  assert.equal(describeTransfer({ ...active, state: 'paused' }, tr).speed, '');
+  assert.equal(describeTransfer({ ...active, downloadedBytes: 512 }, tr).size, '512 B');
+  assert.equal(transferProgress({ state: 'completed' }), 100);
   assert.equal(tr.locale, loc);
   assert.ok(tr('statusDownloading', { count: 3 }).includes('3'));
   const bundle = getToastBundle(loc);
