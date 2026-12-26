@@ -5,7 +5,7 @@ Thank you for your interest in contributing to **IDM Download Bridge**!
 ## Development Prerequisites
 
 - **OS**: Windows 10 / 11 (x64)
-- **Node.js**: v20 or newer (the build and test scripts rely exclusively on built-in Node modules, so no `npm install` is required)
+- **Node.js**: v20 or newer. The build and `npm test` require only built-in Node modules.
 - **.NET SDK**: .NET 9.0 SDK (`net9.0-windows`)
 
 ## Repository Layout
@@ -23,6 +23,10 @@ npm run build
 
 # Run all unit, i18n parity, and Native Messaging protocol tests
 npm test
+
+# Optional UI regression tests with your installed Chrome and a mock IDM connection
+npm ci
+npm run test:ui
 ```
 
 ## Internationalization (i18n) Guidelines

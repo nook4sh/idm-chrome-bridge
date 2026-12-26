@@ -31,10 +31,14 @@
     "build:host": "dotnet publish host/IdmBridgeHost/IdmBridgeHost.csproj -c Release -o host/publish --nologo",
     "build": "npm run generate && npm run build:ext && npm run build:host",
     "test:ext": "node tools/test-extension.mjs",
+    "test:ui": "node tools/test-ui.mjs",
     "test:host": "node tools/test-native-host.mjs",
     "test": "npm run test:ext && npm run test:host",
     "install:host": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1",
     "uninstall:host": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall.ps1",
     "package:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.56.1"
   }
 }
