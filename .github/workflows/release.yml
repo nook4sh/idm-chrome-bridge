@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  package-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Build standalone release archive
+        shell: pwsh
+        run: ./scripts/package-release.ps1 -Version "${{ github.ref_name }}" -Runtime "win-x64"
+
+      - name: Run verification tests
+        run: |
+          npm run build:host
+          npm test
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/idm-chrome-bridge-${{ github.ref_name }}-win-x64.zip
+          generate_release_notes: true
