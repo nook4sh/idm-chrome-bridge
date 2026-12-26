@@ -11,13 +11,12 @@ const iconsDir = path.join(rootDir, 'extension', 'public', 'icons');
 
 fs.mkdirSync(iconsDir, { recursive: true });
 
-// 1. Generate or load deterministic RSA-2048 public key so Chrome assigns a fixed Extension ID
 function computeExtensionIdFromSpkiDer(spkiDerBuffer) {
   const hashHex = crypto.createHash('sha256').update(spkiDerBuffer).digest('hex').slice(0, 32);
   let extId = '';
   for (let i = 0; i < hashHex.length; i++) {
     const nibble = parseInt(hashHex[i], 16);
-    extId += String.fromCharCode(97 + nibble); // 'a' (97) .. 'p' (112)
+    extId += String.fromCharCode(97 + nibble);
   }
   return extId;
 }
@@ -43,7 +42,6 @@ if (fs.existsSync(keyFile)) {
   console.log(`[key] Generated new deterministic Extension ID: ${extensionId}`);
 }
 
-// 2. Pure-Node PNG Encoder + 4x Supersampled Vector Renderer for crisp icons (16, 32, 48, 128)
 const crcTable = new Uint32Array(256);
 for (let n = 0; n < 256; n++) {
   let c = n;
@@ -76,8 +74,8 @@ function encodeRgbaPng(width, height, rgba) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8;  // bit depth
-  ihdr[9] = 6;  // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
@@ -86,7 +84,7 @@ function encodeRgbaPng(width, height, rgba) {
   const raw = Buffer.alloc((stride + 1) * height);
   for (let y = 0; y < height; y++) {
     const rowStart = y * (stride + 1);
-    raw[rowStart] = 0; // filter: None
+    raw[rowStart] = 0;
     rgba.copy(raw, rowStart + 1, y * stride, (y + 1) * stride);
   }
   const compressed = zlib.deflateSync(raw, { level: 9 });
@@ -98,7 +96,6 @@ function encodeRgbaPng(width, height, rgba) {
   ]);
 }
 
-// Signed distance helpers in normalized [0, 1] coordinates
 function sdRoundedBox(px, py, cx, cy, hw, hh, r) {
   const qx = Math.abs(px - cx) - hw + r;
   const qy = Math.abs(py - cy) - hh + r;
@@ -114,60 +111,48 @@ function sdSegment(px, py, ax, ay, bx, by) {
   return Math.hypot(pax - bax * h, pay - bay * h);
 }
 
+// Machined Carbon Keycap + Crisp White Arrow + Signal Cobalt Transfer Meter
 function sampleIconPixel(nx, ny) {
-  // Rounded squircle background: [0.06..0.94]
-  const dBg = sdRoundedBox(nx, ny, 0.5, 0.5, 0.44, 0.44, 0.21);
-  if (dBg > 0.005) return [0, 0, 0, 0];
+  const dOuter = sdRoundedBox(nx, ny, 0.5, 0.5, 0.44, 0.44, 0.17);
+  if (dOuter > 0.004) return [0, 0, 0, 0];
 
-  // Rich emerald-cyan-blue diagonal gradient (IDM green + Chrome blue fusion!)
-  const t = Math.max(0, Math.min(1, (nx * 0.55 + ny * 0.75 - 0.08)));
-  let r = Math.round(14 * (1 - t) + 29 * t);
-  let g = Math.round(182 * (1 - t) + 112 * t);
-  let b = Math.round(145 * (1 - t) + 238 * t);
+  // Subtle vertical anodized graphite sheen (#222327 top -> #151619 bottom)
+  const v = Math.max(0, Math.min(1, (ny - 0.06) / 0.88));
+  let r = Math.round(34 * (1 - v) + 20 * v);
+  let g = Math.round(35 * (1 - v) + 21 * v);
+  let b = Math.round(39 * (1 - v) + 25 * v);
 
-  // Subtle top highlight sheen
-  const sheen = Math.max(0, 0.24 - ny) * 1.1;
-  r = Math.min(255, Math.round(r + sheen * 75));
-  g = Math.min(255, Math.round(g + sheen * 75));
-  b = Math.min(255, Math.round(b + sheen * 75));
-
-  // White glyph: bold rounded download arrow + tray bar
-  const stroke = 0.068;
-  // Vertical shaft: (0.50, 0.23) -> (0.50, 0.60)
-  const dShaft = sdSegment(nx, ny, 0.50, 0.23, 0.50, 0.59) - stroke;
-  // Left wing: (0.33, 0.45) -> (0.50, 0.62)
-  const dLeft = sdSegment(nx, ny, 0.33, 0.45, 0.50, 0.62) - stroke;
-  // Right wing: (0.67, 0.45) -> (0.50, 0.62)
-  const dRight = sdSegment(nx, ny, 0.67, 0.45, 0.50, 0.62) - stroke;
-  // Bottom tray pill: (0.30, 0.75) -> (0.70, 0.75)
-  const dTray = sdSegment(nx, ny, 0.30, 0.755, 0.70, 0.755) - (stroke * 0.85);
-
-  const dGlyph = Math.min(dShaft, dLeft, dRight, dTray);
-
-  // Soft drop shadow under glyph
-  const dShadow = Math.min(
-    sdSegment(nx, ny - 0.025, 0.50, 0.23, 0.50, 0.59) - stroke,
-    sdSegment(nx, ny - 0.025, 0.33, 0.45, 0.50, 0.62) - stroke,
-    sdSegment(nx, ny - 0.025, 0.67, 0.45, 0.50, 0.62) - stroke,
-    sdSegment(nx, ny - 0.025, 0.30, 0.755, 0.70, 0.755) - (stroke * 0.85)
-  );
-  if (dShadow < 0) {
-    r = Math.round(r * 0.76);
-    g = Math.round(g * 0.76);
-    b = Math.round(b * 0.76);
+  // Crisp 1px inner rim highlight (#383A42) with smooth vertical falloff
+  if (dOuter > -0.036) {
+    const rimBoost = Math.round(14 + (1 - v) * 22);
+    r += rimBoost;
+    g += rimBoost;
+    b += rimBoost + 3;
   }
 
-  if (dGlyph < 0) {
-    r = 255;
-    g = 255;
-    b = 255;
+  // White precision arrow
+  const stroke = 0.062;
+  const dShaft = sdSegment(nx, ny, 0.50, 0.22, 0.50, 0.56) - stroke;
+  const dLeft = sdSegment(nx, ny, 0.34, 0.43, 0.50, 0.59) - stroke;
+  const dRight = sdSegment(nx, ny, 0.66, 0.43, 0.50, 0.59) - stroke;
+  const dArrow = Math.min(dShaft, dLeft, dRight);
+
+  // Signal Cobalt (#2970FF) precision base meter bar
+  const dBar = sdRoundedBox(nx, ny, 0.50, 0.755, 0.22, 0.046, 0.038);
+
+  if (dBar < 0) {
+    return [41, 112, 255, 255];
+  }
+
+  if (dArrow < 0) {
+    return [246, 246, 248, 255];
   }
 
   return [r, g, b, 255];
 }
 
 function renderIconPng(size) {
-  const ss = 4; // 4x4 supersampling
+  const ss = 4;
   const buf = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -188,7 +173,7 @@ function renderIconPng(size) {
       const outA = Math.round(sa / samples);
       const idx = (y * size + x) * 4;
       if (outA > 0) {
-        const totalAlphaNorm = (sa / 255);
+        const totalAlphaNorm = sa / 255;
         buf[idx] = Math.min(255, Math.round(sr / totalAlphaNorm));
         buf[idx + 1] = Math.min(255, Math.round(sg / totalAlphaNorm));
         buf[idx + 2] = Math.min(255, Math.round(sb / totalAlphaNorm));

@@ -123,30 +123,28 @@ export function getFileKindMeta(fileName = '', categoryKey = 'other') {
   const shortExt = ext && ext.length <= 4 ? ext.toUpperCase() : '';
 
   if (['iso', 'img', 'vhd', 'wim'].includes(ext)) {
-    return { kind: 'disc', label: shortExt || 'ISO', color: '#d97706', bg: 'rgba(245, 158, 11, 0.14)' };
+    return { kind: 'disc', label: shortExt || 'ISO' };
   }
   if (['exe', 'msi', 'bat', 'cmd', 'apk', 'dmg'].includes(ext) || categoryKey === 'app') {
-    return { kind: 'app', label: shortExt || 'APP', color: '#2563eb', bg: 'rgba(37, 99, 235, 0.13)' };
+    return { kind: 'app', label: shortExt || 'APP' };
   }
   if (['zip', '7z', 'rar', 'gz', 'tar', 'bz2', 'xz'].includes(ext) || categoryKey === 'archive') {
-    return { kind: 'archive', label: shortExt || 'ZIP', color: '#d97706', bg: 'rgba(245, 158, 11, 0.14)' };
+    return { kind: 'archive', label: shortExt || 'ZIP' };
   }
   if (['mp4', 'mkv', 'webm', 'avi', 'mov', 'flv', 'ts'].includes(ext) || categoryKey === 'video') {
-    return { kind: 'video', label: shortExt || 'VID', color: '#db2777', bg: 'rgba(236, 72, 153, 0.13)' };
+    return { kind: 'video', label: shortExt || 'VID' };
   }
   if (['mp3', 'flac', 'wav', 'm4a', 'aac', 'ogg'].includes(ext) || categoryKey === 'audio') {
-    return { kind: 'audio', label: shortExt || 'AUD', color: '#7c3aed', bg: 'rgba(139, 92, 246, 0.14)' };
+    return { kind: 'audio', label: shortExt || 'AUD' };
   }
   if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'epub'].includes(ext) || categoryKey === 'doc') {
-    return { kind: 'doc', label: shortExt || 'DOC', color: '#059669', bg: 'rgba(16, 185, 129, 0.14)' };
+    return { kind: 'doc', label: shortExt || 'DOC' };
   }
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'].includes(ext)) {
-    return { kind: 'image', label: shortExt || 'IMG', color: '#0891b2', bg: 'rgba(6, 182, 212, 0.14)' };
+    return { kind: 'image', label: shortExt || 'IMG' };
   }
   return {
     kind: 'file',
-    label: shortExt || 'FILE',
-    color: '#64748b',
-    bg: 'rgba(100, 116, 139, 0.14)'
+    label: shortExt || 'FILE'
   };
 }

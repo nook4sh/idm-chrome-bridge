@@ -5,7 +5,7 @@
   let hostEl = null;
   let shadow = null;
   let listEl = null;
-  const cardMap = new Map(); // taskId -> { el, autoHideTimer, hovered, lastActionKey }
+  const cardMap = new Map();
 
   let i18nStrings = {
     doneKicker: 'IDM Download Complete',
@@ -51,122 +51,111 @@
       :host {
         all: initial;
         position: fixed;
-        top: 14px;
-        right: 16px;
+        top: 12px;
+        right: 14px;
         z-index: 2147483647;
         pointer-events: none;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", -apple-system, sans-serif;
       }
       .hud-stack {
         display: flex;
         flex-direction: column;
-        gap: 10px;
-        width: 344px;
-        max-width: calc(100vw - 32px);
+        gap: 8px;
+        width: 332px;
+        max-width: calc(100vw - 28px);
       }
       .toast-card {
         pointer-events: auto;
-        background: rgba(15, 23, 42, 0.93);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        color: #f8fafc;
-        border: 1px solid rgba(148, 163, 184, 0.22);
-        border-radius: 14px;
-        padding: 12px 14px;
-        box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.45), 0 4px 12px rgba(0, 0, 0, 0.22);
-        animation: slideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        background: #161618;
+        color: #f2f2f4;
+        border: 1px solid #2c2c31;
+        border-left: 2.5px solid #3b82ff;
+        border-radius: 7px;
+        padding: 10px 12px;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
+        animation: hudEnter 0.16s ease-out;
       }
       .toast-card.is-completed {
-        border-color: rgba(16, 185, 129, 0.45);
+        border-left-color: #22c55e;
       }
-      @keyframes slideIn {
-        from { opacity: 0; transform: translateY(-10px) scale(0.97); }
-        to   { opacity: 1; transform: translateY(0) scale(1); }
+      @keyframes hudEnter {
+        from { opacity: 0; transform: translateY(-6px); }
+        to   { opacity: 1; transform: translateY(0); }
       }
       .top-row {
         display: flex;
         align-items: center;
-        gap: 9px;
-      }
-      .badge-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 999px;
-        flex-shrink: 0;
-        background: #3b82f6;
-        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
-      }
-      .toast-card.is-completed .badge-dot {
-        background: #10b981;
-        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.24);
-      }
-      .title-wrap {
-        flex: 1;
-        min-width: 0;
-      }
-      .kicker {
-        font-size: 11px;
-        font-weight: 600;
-        color: #94a3b8;
-        margin-bottom: 2px;
-        white-space: nowrap;
-      }
-      .toast-card.is-completed .kicker {
-        color: #34d399;
+        justify-content: space-between;
+        gap: 8px;
       }
       .filename {
-        font-size: 13px;
+        flex: 1;
+        min-width: 0;
+        font-size: 12.5px;
         font-weight: 600;
-        color: #f1f5f9;
+        color: #f4f4f5;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      .pct-readout {
+        font-size: 11.5px;
+        font-weight: 650;
+        color: #3b82ff;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .toast-card.is-completed .pct-readout {
+        color: #22c55e;
+      }
       .close-btn {
         all: unset;
         cursor: pointer;
-        width: 22px;
-        height: 22px;
-        border-radius: 6px;
+        width: 20px;
+        height: 20px;
+        border-radius: 4px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        color: #94a3b8;
-        font-size: 15px;
+        color: #71717a;
+        font-size: 14px;
         line-height: 1;
         flex-shrink: 0;
       }
       .close-btn:hover {
-        background: rgba(255, 255, 255, 0.1);
-        color: #ffffff;
+        background: #27272c;
+        color: #f4f4f5;
       }
       .bar-track {
-        height: 5px;
-        border-radius: 999px;
-        background: rgba(148, 163, 184, 0.18);
+        height: 3px;
+        border-radius: 1.5px;
+        background: #27272c;
         overflow: hidden;
-        margin: 10px 0 8px;
+        margin: 8px 0 7px;
       }
       .bar-fill {
         height: 100%;
-        min-width: 6px;
-        border-radius: 999px;
-        background: linear-gradient(90deg, #10b981, #3b82f6);
-        transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+        min-width: 5px;
+        background: #3b82ff;
+        transition: width 0.35s ease;
       }
       .toast-card.is-completed .bar-fill {
-        background: #10b981;
+        background: #22c55e;
       }
       .meta-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        font-size: 11.5px;
-        color: #cbd5e1;
+        font-size: 11px;
+        color: #a1a1aa;
         font-variant-numeric: tabular-nums;
       }
       .stats {
+        display: flex;
+        align-items: center;
+        gap: 8px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -175,37 +164,37 @@
       .actions {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         flex-shrink: 0;
       }
       .act-btn {
         all: unset;
         cursor: pointer;
-        height: 23px;
-        padding: 0 9px;
-        border-radius: 6px;
-        font-size: 11.5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 4.5px;
+        font-size: 11px;
         font-weight: 600;
         white-space: nowrap;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        background: rgba(255, 255, 255, 0.1);
-        color: #e2e8f0;
-        transition: background 0.15s, transform 0.1s;
+        border: 1px solid #38383f;
+        background: #1e1e22;
+        color: #e4e4e7;
       }
       .act-btn:hover {
-        background: rgba(255, 255, 255, 0.18);
-      }
-      .act-btn:active {
-        transform: scale(0.97);
+        background: #27272c;
+        color: #ffffff;
       }
       .act-btn.primary {
-        background: #10b981;
-        color: #052e16;
+        background: #3b82ff;
+        border-color: #3b82ff;
+        color: #ffffff;
       }
       .act-btn.primary:hover {
-        background: #34d399;
+        background: #5b97ff;
+        border-color: #5b97ff;
       }
     `;
 
@@ -248,11 +237,8 @@
       card.className = 'toast-card';
       card.innerHTML = `
         <div class="top-row">
-          <span class="badge-dot"></span>
-          <div class="title-wrap">
-            <div class="kicker"></div>
-            <div class="filename"></div>
-          </div>
+          <div class="filename"></div>
+          <span class="pct-readout"></span>
           <button class="close-btn">×</button>
         </div>
         <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
@@ -288,33 +274,42 @@
     card.classList.toggle('is-completed', isCompleted);
 
     const closeBtn = card.querySelector('.close-btn');
-    const kickerEl = card.querySelector('.kicker');
     const nameEl = card.querySelector('.filename');
+    const pctEl = card.querySelector('.pct-readout');
     const fillEl = card.querySelector('.bar-fill');
     const statsEl = card.querySelector('.stats');
     const actionsEl = card.querySelector('.actions');
 
     closeBtn.title = i18nStrings.closeTip;
-    kickerEl.textContent = isCompleted
-      ? i18nStrings.doneKicker
-      : (task.state === 'downloading' ? i18nStrings.activeKicker : i18nStrings.queuedKicker);
     nameEl.textContent = task.fileName || `#${task.id}`;
     nameEl.title = task.savePath || task.fileName || '';
 
-    const pct = isCompleted ? 100 : Math.max(2, Math.min(100, Number(task.progress) || 0));
-    fillEl.style.width = `${pct}%`;
+    const pct = isCompleted ? 100 : Math.max(0, Math.min(100, Number(task.progress) || 0));
+    pctEl.textContent = isCompleted ? '100%' : (pct > 0 ? `${pct.toFixed(1)}%` : '');
+    fillEl.style.width = `${isCompleted ? 100 : Math.max(2, pct)}%`;
 
+    statsEl.innerHTML = '';
     if (isCompleted) {
-      statsEl.textContent = formatBytes(task.totalBytes) || i18nStrings.savedLocal;
+      const s1 = document.createElement('span');
+      s1.textContent = formatBytes(task.totalBytes) || i18nStrings.savedLocal;
+      statsEl.appendChild(s1);
     } else {
-      const parts = [];
-      if (task.progress > 0) parts.push(`${Number(task.progress).toFixed(1)}%`);
       const spd = formatSpeed(task.speedBytesPerSec, task.liveSpeedText);
-      if (spd) parts.push(spd);
-      if (task.totalBytes > 0) {
-        parts.push(`${formatBytes(task.downloadedBytes) || '0 B'} / ${formatBytes(task.totalBytes)}`);
+      if (spd) {
+        const sSpd = document.createElement('span');
+        sSpd.style.color = '#f4f4f5';
+        sSpd.textContent = spd;
+        statsEl.appendChild(sSpd);
       }
-      statsEl.textContent = parts.join(' · ') || i18nStrings.connecting;
+      if (task.totalBytes > 0) {
+        const sBytes = document.createElement('span');
+        sBytes.textContent = `${formatBytes(task.downloadedBytes) || '0 B'} / ${formatBytes(task.totalBytes)}`;
+        statsEl.appendChild(sBytes);
+      } else if (!spd) {
+        const sWait = document.createElement('span');
+        sWait.textContent = i18nStrings.connecting;
+        statsEl.appendChild(sWait);
+      }
     }
 
     const actionKey = `${isCompleted ? 'done' : 'active'}|${i18nStrings.open}|${i18nStrings.locateIdm}`;

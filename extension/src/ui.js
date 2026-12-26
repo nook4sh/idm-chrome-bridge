@@ -11,13 +11,10 @@ import {
 import { createTranslator } from './i18n.js';
 
 const ICONS = {
-  open: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
-  folder: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
-  idm: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>',
-  retry: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
-  copy: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
-  check: '<svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
-  external: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>'
+  folder: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+  external: '<svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>'
 };
 
 const dom = {
@@ -62,18 +59,20 @@ const dom = {
   btnReconnect: document.getElementById('btn-reconnect'),
 
   inputSearch: document.getElementById('input-search'),
+  searchKbd: document.getElementById('search-kbd'),
   btnClearSearch: document.getElementById('btn-clear-search'),
+  selectCategory: document.getElementById('select-category'),
   primaryTabs: document.getElementById('primary-tabs'),
   tabLabelAll: document.getElementById('tab-label-all'),
   tabLabelIncomplete: document.getElementById('tab-label-incomplete'),
   tabLabelChrome: document.getElementById('tab-label-chrome'),
   tabBtnChrome: document.getElementById('tab-btn-chrome'),
-  categoryTabs: document.getElementById('category-tabs'),
   countAll: document.getElementById('count-all'),
   countIncomplete: document.getElementById('count-incomplete'),
   countChrome: document.getElementById('count-chrome'),
 
-  taskList: document.getElementById('task-list'),
+  activeList: document.getElementById('active-list'),
+  historyList: document.getElementById('history-list'),
   emptyState: document.getElementById('empty-state'),
   emptyTitle: document.getElementById('empty-title'),
   emptySub: document.getElementById('empty-sub'),
@@ -92,9 +91,10 @@ let t = createTranslator(currentSettings.language);
 let activeFilter = 'all'; // all | incomplete | chrome
 let activeCategory = 'all'; // all | app | archive | video | audio | doc | other
 let searchQuery = '';
-let visibleLimit = 60;
+let visibleLimit = 80;
 
-const cardNodeMap = new Map(); // taskId -> { root, refs, actionMode }
+const activeNodeMap = new Map();  // taskId -> { root, refs, actionMode, taskSnapshot }
+const historyNodeMap = new Map(); // taskId -> { root, refs, actionMode, taskSnapshot }
 let toastTimer = null;
 
 function applyTheme(themeSetting) {
@@ -135,7 +135,7 @@ function applyStaticTranslations() {
   if (dom.btnCopyExtId) dom.btnCopyExtId.textContent = t('btnCopyExtId');
   dom.btnReconnect.textContent = t('btnReconnect');
 
-  dom.inputSearch.placeholder = t('placeholderSearch');
+  dom.inputSearch.placeholder = t('placeholderSearch').replace(/\s*\([^)]*\)\s*$/, '');
   dom.btnClearSearch.title = t('tipClearSearch');
 
   dom.tabLabelAll.textContent = t('tabAll');
@@ -143,12 +143,10 @@ function applyStaticTranslations() {
   dom.tabLabelChrome.textContent = t('tabChrome');
   dom.tabBtnChrome.title = t('tipTabChrome');
 
-  for (const chip of dom.categoryTabs.querySelectorAll('.cat-chip')) {
-    const key = chip.dataset.cat || 'all';
-    chip.textContent = t(`cat_${key}`);
+  for (const opt of dom.selectCategory.querySelectorAll('option')) {
+    const key = opt.dataset.cat || 'all';
+    opt.textContent = t(`cat_${key}`);
   }
-
-  requestAnimationFrame(updateCategoryFadeMask);
 }
 
 function showFeedback(text) {
@@ -195,9 +193,7 @@ function saveSettingsPatch(patch) {
   currentSettings = { ...currentSettings, ...patch };
   syncSettingsControls();
 
-  if (themeChanged) {
-    applyTheme(currentSettings.theme);
-  }
+  if (themeChanged) applyTheme(currentSettings.theme);
   if (langChanged) {
     applyStaticTranslations();
     renderAll();
@@ -230,27 +226,32 @@ function renderHeaderAndCounts() {
   const snap = currentState.snapshot;
   const env = snap?.env;
 
+  dom.statusText.classList.remove('is-active');
+
   if (!currentState.connected) {
-    dom.statusDot.className = 'status-dot';
+    dom.statusDot.className = 'status-led';
     dom.statusText.textContent = t('hostDisconnected');
     dom.disconnectBanner.classList.remove('hidden');
     const guide = t('disconnectGuide');
     dom.disconnectReason.textContent = currentState.hostError
-      ? `${t('disconnectReasonPrefix', { reason: currentState.hostError })} · ${guide}`
+      ? `${t('disconnectReasonPrefix', { reason: currentState.hostError })} ${guide}`
       : guide;
   } else {
     dom.disconnectBanner.classList.add('hidden');
     if (env?.running) {
-      dom.statusDot.className = 'status-dot online';
-      const ver = env.version ? ` · ${env.version.replace(/\s*Full$/i, '')}` : '';
-      dom.statusText.textContent = env.activeCount > 0
-        ? `${t('statusDownloading', { count: env.activeCount })}${ver}`
-        : `${t('statusRunning')}${ver}`;
+      dom.statusDot.className = 'status-led online';
+      const ver = env.version ? env.version.replace(/\s*Full$/i, '') : '';
+      if (env.activeCount > 0) {
+        dom.statusText.textContent = t('statusDownloading', { count: env.activeCount });
+        dom.statusText.classList.add('is-active');
+      } else {
+        dom.statusText.textContent = ver || t('statusRunning');
+      }
     } else if (env?.installed) {
-      dom.statusDot.className = 'status-dot standby';
+      dom.statusDot.className = 'status-led standby';
       dom.statusText.textContent = t('statusStandby');
     } else {
-      dom.statusDot.className = 'status-dot';
+      dom.statusDot.className = 'status-led';
       dom.statusText.textContent = t('statusNotInstalled');
     }
   }
@@ -301,38 +302,49 @@ function getFilteredTasks() {
   return filtered;
 }
 
-function buildCardElement(taskId) {
+function wireCopyButton(btn, getTask) {
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const task = getTask();
+    if (!task?.url) return;
+    try {
+      await navigator.clipboard.writeText(task.url);
+      btn.classList.add('copied');
+      btn.innerHTML = ICONS.check;
+      btn.title = t('tipCopied');
+      showFeedback(t('msgLinkCopied'));
+      setTimeout(() => {
+        btn.classList.remove('copied');
+        btn.innerHTML = ICONS.copy;
+        btn.title = t('tipCopyLink');
+      }, 1300);
+    } catch {
+      showFeedback(t('msgCopyFailed'));
+    }
+  });
+}
+
+// Tier 1 Builder: Active & Interrupted Transfer Module
+function buildActiveModule(taskId) {
   const root = document.createElement('article');
-  root.className = 'task-card';
+  root.className = 'transfer-module';
   root.dataset.taskId = String(taskId);
 
   root.innerHTML = `
-    <div class="card-header">
-      <div class="file-badge"></div>
-      <div class="header-main">
-        <div class="title-row">
-          <div class="task-name"></div>
-          <span class="state-pill"></span>
-        </div>
-        <div class="sub-row">
-          <div class="origin-group">
-            <span class="chrome-tag hidden">Chrome</span>
-            <a class="domain-link hidden" target="_blank" rel="noopener noreferrer"></a>
-          </div>
-          <span class="meta-time"></span>
-        </div>
+    <div class="tm-head">
+      <div class="file-stamp"></div>
+      <div class="tm-name"></div>
+      <span class="tm-figure"></span>
+    </div>
+    <div class="tm-meter"><div class="tm-meter-fill"></div></div>
+    <div class="tm-foot">
+      <div class="tm-telemetry">
+        <span class="tm-bytes"></span>
+        <span class="tm-rate hidden"></span>
+        <span class="tm-eta hidden"></span>
+        <span class="tm-note hidden"></span>
       </div>
-    </div>
-    <div class="progress-wrap hidden">
-      <div class="progress-bar"></div>
-    </div>
-    <div class="stats-row">
-      <span class="stats-left"></span>
-      <span class="stats-right"></span>
-    </div>
-    <div class="card-actions">
-      <div class="actions-left"></div>
-      <div class="actions-right"></div>
+      <div class="tm-controls"></div>
     </div>
   `;
 
@@ -341,88 +353,223 @@ function buildCardElement(taskId) {
     actionMode: '',
     taskSnapshot: null,
     refs: {
-      badge: root.querySelector('.file-badge'),
-      name: root.querySelector('.task-name'),
-      pill: root.querySelector('.state-pill'),
-      chromeTag: root.querySelector('.chrome-tag'),
-      domain: root.querySelector('.domain-link'),
-      time: root.querySelector('.meta-time'),
-      progressWrap: root.querySelector('.progress-wrap'),
-      progressBar: root.querySelector('.progress-bar'),
-      statsLeft: root.querySelector('.stats-left'),
-      statsRight: root.querySelector('.stats-right'),
-      actionsLeft: root.querySelector('.actions-left'),
-      actionsRight: root.querySelector('.actions-right')
+      stamp: root.querySelector('.file-stamp'),
+      name: root.querySelector('.tm-name'),
+      figure: root.querySelector('.tm-figure'),
+      meterFill: root.querySelector('.tm-meter-fill'),
+      bytes: root.querySelector('.tm-bytes'),
+      rate: root.querySelector('.tm-rate'),
+      eta: root.querySelector('.tm-eta'),
+      note: root.querySelector('.tm-note'),
+      controls: root.querySelector('.tm-controls')
     }
   };
 
   root.addEventListener('dblclick', () => {
     const item = entry.taskSnapshot;
-    if (!item) return;
-    if (item.state === 'completed' && item.fileExists) {
+    if (item) callHostAction({ action: 'open_idm', taskId: item.id });
+  });
+
+  return entry;
+}
+
+function patchActiveModule(entry, task) {
+  entry.taskSnapshot = task;
+  const { root, refs } = entry;
+  const isDownloading = task.state === 'downloading';
+  const isError = task.state === 'error';
+
+  root.classList.toggle('is-downloading', isDownloading);
+  root.classList.toggle('is-error', isError);
+
+  const catKey = normalizeCategoryKey(task);
+  const kindMeta = getFileKindMeta(task.fileName, catKey);
+  refs.stamp.textContent = kindMeta.label;
+  refs.stamp.dataset.kind = kindMeta.kind;
+
+  refs.name.textContent = task.fileName || `#${task.id}`;
+  refs.name.title = task.savePath
+    ? `${task.fileName}\n${t('tipSavedAt', { path: task.savePath })}`
+    : task.fileName;
+
+  const pctNum = Math.max(0, Math.min(100, Number(task.progress) || 0));
+  if (isDownloading) {
+    refs.figure.textContent = pctNum > 0 ? `${pctNum.toFixed(1)}%` : t('stateDownloading');
+  } else if (isError) {
+    refs.figure.textContent = t('stateError');
+  } else if (task.state === 'queued') {
+    refs.figure.textContent = t('stateQueued');
+  } else {
+    refs.figure.textContent = pctNum > 0
+      ? t('statePausedPct', { pct: pctNum.toFixed(1) })
+      : t('statePaused');
+  }
+
+  refs.meterFill.className = `tm-meter-fill ${(isDownloading || pctNum > 0) ? 'has-pct' : ''}`.trim();
+  refs.meterFill.style.width = `${pctNum}%`;
+
+  const unknownLbl = t('unknownSize');
+  if (task.totalBytes > 0 && task.downloadedBytes > 0 && task.downloadedBytes < task.totalBytes) {
+    refs.bytes.textContent = `${formatBytes(task.downloadedBytes, '0 B')} / ${formatBytes(task.totalBytes, unknownLbl)}`;
+  } else {
+    refs.bytes.textContent = formatBytes(task.totalBytes, unknownLbl);
+  }
+
+  if (isDownloading) {
+    const spd = formatSpeed(task.speedBytesPerSec, task.liveSpeedText);
+    const eta = formatEta(task.etaText, t);
+    refs.rate.textContent = spd;
+    refs.rate.classList.toggle('hidden', !spd);
+    refs.eta.textContent = eta ? t('etaLeft', { eta }) : '';
+    refs.eta.classList.toggle('hidden', !eta);
+    refs.note.classList.add('hidden');
+  } else {
+    refs.rate.classList.add('hidden');
+    refs.eta.classList.add('hidden');
+    const note = translateLastResult(task.lastResult);
+    refs.note.textContent = note;
+    refs.note.title = note;
+    refs.note.classList.toggle('hidden', !note);
+  }
+
+  const hasUrl = /^https?:\/\/|^ftp:\/\//i.test(task.url || '');
+  const hasSource = /^https?:\/\//i.test(task.sourcePageUrl || '');
+  const nextMode = `${t.locale}|${task.state}|${hasUrl ? 1 : 0}|${hasSource ? 1 : 0}`;
+
+  if (entry.actionMode !== nextMode) {
+    entry.actionMode = nextMode;
+    refs.controls.innerHTML = '';
+
+    const locateBtn = document.createElement('button');
+    locateBtn.type = 'button';
+    locateBtn.className = isDownloading ? 'act-pill' : 'act-pill primary';
+    locateBtn.textContent = isDownloading ? t('btnViewInIdm') : t('btnResumeInIdm');
+    locateBtn.title = t('tipLocateInIdm');
+    locateBtn.addEventListener('click', () => {
+      callHostAction({ action: 'open_idm', taskId: entry.taskSnapshot.id });
+    });
+    refs.controls.appendChild(locateBtn);
+
+    if (!isDownloading && hasUrl) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'act-pill';
+      retryBtn.textContent = t('btnRetryDownload');
+      retryBtn.title = t('tipRetryDownload');
+      retryBtn.addEventListener('click', () => {
+        const cur = entry.taskSnapshot;
+        callHostAction({
+          action: 'add_download',
+          url: cur.url,
+          referer: cur.referer || cur.sourcePageUrl || '',
+          fileName: cur.fileName || '',
+          silent: currentSettings.silentAdd
+        });
+      });
+      refs.controls.appendChild(retryBtn);
+    }
+
+    if (hasUrl) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'act-icon';
+      copyBtn.innerHTML = ICONS.copy;
+      copyBtn.title = t('tipCopyLink');
+      wireCopyButton(copyBtn, () => entry.taskSnapshot);
+      refs.controls.appendChild(copyBtn);
+    }
+
+    if (hasSource) {
+      const srcBtn = document.createElement('button');
+      srcBtn.type = 'button';
+      srcBtn.className = 'act-icon';
+      srcBtn.innerHTML = ICONS.external;
+      srcBtn.title = t('tipOpenSourcePage', { url: entry.taskSnapshot.sourcePageUrl });
+      srcBtn.addEventListener('click', () => {
+        chrome.tabs.create({ url: entry.taskSnapshot.sourcePageUrl });
+      });
+      refs.controls.appendChild(srcBtn);
+    }
+  }
+}
+
+// Tier 2 Builder: High-Density Completed Ledger Row
+function buildHistoryRow(taskId) {
+  const root = document.createElement('article');
+  root.className = 'ledger-row';
+  root.dataset.taskId = String(taskId);
+
+  root.innerHTML = `
+    <div class="file-stamp"></div>
+    <div class="lr-main">
+      <div class="lr-title-line">
+        <span class="lr-name"></span>
+        <span class="lr-missing-tag hidden"></span>
+      </div>
+      <div class="lr-meta-line">
+        <span class="lr-size"></span>
+        <a class="lr-domain hidden" target="_blank" rel="noopener noreferrer"></a>
+        <span class="lr-browser hidden"></span>
+      </div>
+    </div>
+    <div class="lr-tail">
+      <span class="lr-time"></span>
+      <div class="lr-actions"></div>
+    </div>
+  `;
+
+  const entry = {
+    root,
+    actionMode: '',
+    taskSnapshot: null,
+    refs: {
+      stamp: root.querySelector('.file-stamp'),
+      name: root.querySelector('.lr-name'),
+      missingTag: root.querySelector('.lr-missing-tag'),
+      size: root.querySelector('.lr-size'),
+      domain: root.querySelector('.lr-domain'),
+      browser: root.querySelector('.lr-browser'),
+      time: root.querySelector('.lr-time'),
+      actions: root.querySelector('.lr-actions')
+    }
+  };
+
+  root.addEventListener('dblclick', () => {
+    const item = entry.taskSnapshot;
+    if (item && item.fileExists) {
       callHostAction({ action: 'open_file', taskId: item.id });
-    } else {
-      callHostAction({ action: 'open_idm', taskId: item.id });
     }
   });
 
   return entry;
 }
 
-function patchCardElement(entry, task) {
+function patchHistoryRow(entry, task) {
   entry.taskSnapshot = task;
   const { root, refs } = entry;
+  const isMissing = !task.fileExists;
 
-  const isCompleted = task.state === 'completed';
-  const isDownloading = task.state === 'downloading';
-  const isMissing = isCompleted && !task.fileExists;
-
-  root.classList.toggle('is-downloading', isDownloading);
   root.classList.toggle('is-missing', isMissing);
 
-  // File kind badge
   const catKey = normalizeCategoryKey(task);
   const kindMeta = getFileKindMeta(task.fileName, catKey);
-  refs.badge.textContent = kindMeta.label;
-  refs.badge.style.color = kindMeta.color;
-  refs.badge.style.background = kindMeta.bg;
+  refs.stamp.textContent = kindMeta.label;
+  refs.stamp.dataset.kind = kindMeta.kind;
 
-  // Title & full path tooltip
   refs.name.textContent = task.fileName || `#${task.id}`;
   refs.name.title = task.savePath
     ? `${task.fileName}\n${t('tipSavedAt', { path: task.savePath })}`
     : task.fileName;
 
-  // Status pill
-  if (isCompleted) {
-    refs.pill.className = isMissing ? 'state-pill missing' : 'state-pill completed';
-    refs.pill.textContent = isMissing ? t('stateMissing') : t('stateCompleted');
-  } else if (isDownloading) {
-    refs.pill.className = 'state-pill downloading';
-    refs.pill.textContent = task.progress > 0
-      ? t('stateDownloadingPct', { pct: Number(task.progress).toFixed(1) })
-      : t('stateDownloading');
-  } else if (task.state === 'error') {
-    refs.pill.className = 'state-pill error';
-    refs.pill.textContent = t('stateError');
-  } else if (task.state === 'queued') {
-    refs.pill.className = 'state-pill queued';
-    refs.pill.textContent = t('stateQueued');
+  if (isMissing) {
+    refs.missingTag.textContent = t('stateMissing');
+    refs.missingTag.classList.remove('hidden');
   } else {
-    refs.pill.className = 'state-pill paused';
-    refs.pill.textContent = task.progress > 0
-      ? t('statePausedPct', { pct: Number(task.progress).toFixed(1) })
-      : t('statePaused');
+    refs.missingTag.classList.add('hidden');
   }
 
-  // Sub-row: [Browser] + Domain (left) | Timestamp (right)
-  const browserLabel = task.sourceBrowser || (task.fromChrome ? 'Chrome' : '');
-  if (browserLabel) {
-    refs.chromeTag.textContent = browserLabel;
-    refs.chromeTag.classList.remove('hidden');
-  } else {
-    refs.chromeTag.classList.add('hidden');
-  }
+  refs.size.textContent = formatBytes(task.totalBytes, t('unknownSize'));
+
   const domain = extractDomain(task.host, task.sourcePageUrl || task.url);
   if (domain) {
     refs.domain.textContent = domain;
@@ -439,161 +586,96 @@ function patchCardElement(entry, task) {
     refs.domain.classList.add('hidden');
   }
 
+  // Only show browser origin tag when non-Chrome (e.g. Edge / Brave / Firefox) to avoid redundant noise
+  const browserLabel = task.sourceBrowser && task.sourceBrowser !== 'Chrome' ? task.sourceBrowser : '';
+  if (browserLabel) {
+    refs.browser.textContent = browserLabel;
+    refs.browser.classList.remove('hidden');
+  } else {
+    refs.browser.classList.add('hidden');
+  }
+
   refs.time.textContent = formatRelativeTime(task.addedAt, task.dateAddedText, t);
   refs.time.title = task.dateAddedText || '';
 
-  // Progress bar
-  if (isCompleted) {
-    refs.progressWrap.classList.add('hidden');
-  } else {
-    refs.progressWrap.classList.remove('hidden');
-    const rawPct = Math.max(0, Math.min(100, Number(task.progress) || 0));
-    const showMin = isDownloading || rawPct > 0;
-    const stateCls = task.state === 'error' ? 'error' : (isDownloading ? '' : 'paused');
-    refs.progressBar.className = `progress-bar ${stateCls} ${showMin ? 'has-pct' : ''}`.replace(/\s+/g, ' ').trim();
-    refs.progressBar.style.width = `${rawPct}%`;
-  }
-
-  // Balanced full-width stats row
-  const unknownLbl = t('unknownSize');
-  if (!isCompleted && task.totalBytes > 0 && task.downloadedBytes > 0 && task.downloadedBytes < task.totalBytes) {
-    refs.statsLeft.textContent = `${formatBytes(task.downloadedBytes, '0 B')} / ${formatBytes(task.totalBytes, unknownLbl)}`;
-  } else {
-    refs.statsLeft.textContent = formatBytes(task.totalBytes, unknownLbl);
-  }
-
-  refs.statsRight.className = 'stats-right';
-  if (isDownloading) {
-    const liveParts = [];
-    const spd = formatSpeed(task.speedBytesPerSec, task.liveSpeedText);
-    const eta = formatEta(task.etaText, t);
-    if (spd) liveParts.push(spd);
-    if (eta) liveParts.push(t('etaLeft', { eta }));
-    refs.statsRight.textContent = liveParts.join(' · ');
-    refs.statsRight.classList.add('is-live');
-  } else if (isCompleted) {
-    if (task.speedBytesPerSec > 0) {
-      refs.statsRight.textContent = t('avgSpeed', { speed: formatSpeed(task.speedBytesPerSec) });
-    } else {
-      refs.statsRight.textContent = '';
-    }
-  } else if (task.lastResult) {
-    const note = translateLastResult(task.lastResult);
-    refs.statsRight.textContent = note;
-    refs.statsRight.title = note;
-    refs.statsRight.classList.add('is-note');
-  } else {
-    refs.statsRight.textContent = '';
-  }
-
-  // Non-wrapping aligned Action Bar (rebuild only when mode OR locale changes)
   const hasUrl = /^https?:\/\/|^ftp:\/\//i.test(task.url || '');
   const hasSource = /^https?:\/\//i.test(task.sourcePageUrl || '');
-  const nextMode = `${t.locale}|${isCompleted ? 'done' : task.state}|${task.fileExists ? 1 : 0}|${hasUrl ? 1 : 0}|${hasSource ? 1 : 0}`;
+  const nextMode = `${t.locale}|${task.fileExists ? 1 : 0}|${hasUrl ? 1 : 0}|${hasSource ? 1 : 0}`;
 
   if (entry.actionMode !== nextMode) {
     entry.actionMode = nextMode;
-    refs.actionsLeft.innerHTML = '';
-    refs.actionsRight.innerHTML = '';
+    refs.actions.innerHTML = '';
 
-    if (isCompleted) {
-      const openBtn = document.createElement('button');
-      openBtn.type = 'button';
-      openBtn.className = 'card-btn primary';
-      openBtn.innerHTML = `${ICONS.open}<span>${t('btnOpenFile')}</span>`;
-      openBtn.disabled = !task.fileExists;
-      openBtn.title = task.fileExists ? t('tipOpenFile') : t('tipFileMissing');
-      openBtn.addEventListener('click', () => {
-        callHostAction({ action: 'open_file', taskId: entry.taskSnapshot.id });
-      });
-      refs.actionsLeft.appendChild(openBtn);
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'act-pill';
+    openBtn.textContent = t('btnOpenFile');
+    openBtn.disabled = !task.fileExists;
+    openBtn.title = task.fileExists ? t('tipOpenFile') : t('tipFileMissing');
+    openBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callHostAction({ action: 'open_file', taskId: entry.taskSnapshot.id });
+    });
+    refs.actions.appendChild(openBtn);
 
-      const dirBtn = document.createElement('button');
-      dirBtn.type = 'button';
-      dirBtn.className = 'card-btn';
-      dirBtn.innerHTML = `${ICONS.folder}<span>${t('btnRevealFolder')}</span>`;
-      dirBtn.title = t('tipRevealFolder');
-      dirBtn.addEventListener('click', () => {
-        callHostAction({ action: 'reveal_file', taskId: entry.taskSnapshot.id });
-      });
-      refs.actionsLeft.appendChild(dirBtn);
-    } else {
-      const locateBtn = document.createElement('button');
-      locateBtn.type = 'button';
-      locateBtn.className = 'card-btn primary';
-      const label = isDownloading ? t('btnViewInIdm') : t('btnResumeInIdm');
-      locateBtn.innerHTML = `${ICONS.idm}<span>${label}</span>`;
-      locateBtn.title = t('tipLocateInIdm');
-      locateBtn.addEventListener('click', () => {
-        callHostAction({ action: 'open_idm', taskId: entry.taskSnapshot.id });
-      });
-      refs.actionsLeft.appendChild(locateBtn);
-
-      if (!isDownloading && hasUrl) {
-        const retryBtn = document.createElement('button');
-        retryBtn.type = 'button';
-        retryBtn.className = 'card-btn';
-        retryBtn.innerHTML = `${ICONS.retry}<span>${t('btnRetryDownload')}</span>`;
-        retryBtn.title = t('tipRetryDownload');
-        retryBtn.addEventListener('click', () => {
-          const cur = entry.taskSnapshot;
-          callHostAction({
-            action: 'add_download',
-            url: cur.url,
-            referer: cur.referer || cur.sourcePageUrl || '',
-            fileName: cur.fileName || '',
-            silent: currentSettings.silentAdd
-          });
-        });
-        refs.actionsLeft.appendChild(retryBtn);
-      } else {
-        const dirBtn = document.createElement('button');
-        dirBtn.type = 'button';
-        dirBtn.className = 'card-btn';
-        dirBtn.innerHTML = `${ICONS.folder}<span>${t('btnRevealFolder')}</span>`;
-        dirBtn.title = t('tipRevealFolder');
-        dirBtn.addEventListener('click', () => {
-          callHostAction({ action: 'reveal_file', taskId: entry.taskSnapshot.id });
-        });
-        refs.actionsLeft.appendChild(dirBtn);
-      }
-    }
+    const dirBtn = document.createElement('button');
+    dirBtn.type = 'button';
+    dirBtn.className = 'act-icon';
+    dirBtn.innerHTML = ICONS.folder;
+    dirBtn.title = t('tipRevealFolder');
+    dirBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callHostAction({ action: 'reveal_file', taskId: entry.taskSnapshot.id });
+    });
+    refs.actions.appendChild(dirBtn);
 
     if (hasUrl) {
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
-      copyBtn.className = 'util-btn';
+      copyBtn.className = 'act-icon';
       copyBtn.innerHTML = ICONS.copy;
       copyBtn.title = t('tipCopyLink');
-      copyBtn.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(entry.taskSnapshot.url);
-          copyBtn.classList.add('copied');
-          copyBtn.innerHTML = ICONS.check;
-          copyBtn.title = t('tipCopied');
-          showFeedback(t('msgLinkCopied'));
-          setTimeout(() => {
-            copyBtn.classList.remove('copied');
-            copyBtn.innerHTML = ICONS.copy;
-            copyBtn.title = t('tipCopyLink');
-          }, 1400);
-        } catch {
-          showFeedback(t('msgCopyFailed'));
-        }
-      });
-      refs.actionsRight.appendChild(copyBtn);
+      wireCopyButton(copyBtn, () => entry.taskSnapshot);
+      refs.actions.appendChild(copyBtn);
     }
 
     if (hasSource) {
       const srcBtn = document.createElement('button');
       srcBtn.type = 'button';
-      srcBtn.className = 'util-btn';
+      srcBtn.className = 'act-icon';
       srcBtn.innerHTML = ICONS.external;
       srcBtn.title = t('tipOpenSourcePage', { url: entry.taskSnapshot.sourcePageUrl });
-      srcBtn.addEventListener('click', () => {
+      srcBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
         chrome.tabs.create({ url: entry.taskSnapshot.sourcePageUrl });
       });
-      refs.actionsRight.appendChild(srcBtn);
+      refs.actions.appendChild(srcBtn);
+    }
+  }
+}
+
+function syncKeyedList(containerEl, nodeMap, items, buildFn, patchFn) {
+  const targetIds = new Set(items.map((item) => item.id));
+  for (const [id, entry] of nodeMap.entries()) {
+    if (!targetIds.has(id)) {
+      entry.root.remove();
+      nodeMap.delete(id);
+    }
+  }
+
+  let cursor = containerEl.firstElementChild;
+  for (const item of items) {
+    let entry = nodeMap.get(item.id);
+    if (!entry) {
+      entry = buildFn(item.id);
+      nodeMap.set(item.id, entry);
+    }
+    patchFn(entry, item);
+
+    if (entry.root !== cursor) {
+      containerEl.insertBefore(entry.root, cursor);
+    } else {
+      cursor = cursor.nextElementSibling;
     }
   }
 }
@@ -601,34 +683,25 @@ function patchCardElement(entry, task) {
 function renderTaskList() {
   const filtered = getFilteredTasks();
   const visible = filtered.slice(0, visibleLimit);
-  const visibleIds = new Set(visible.map((item) => item.id));
 
-  for (const [id, entry] of cardNodeMap.entries()) {
-    if (!visibleIds.has(id)) {
-      entry.root.remove();
-      cardNodeMap.delete(id);
-    }
-  }
-
-  let cursor = dom.taskList.firstElementChild;
-  for (const task of visible) {
-    let entry = cardNodeMap.get(task.id);
-    if (!entry) {
-      entry = buildCardElement(task.id);
-      cardNodeMap.set(task.id, entry);
-    }
-    patchCardElement(entry, task);
-
-    if (entry.root !== cursor) {
-      dom.taskList.insertBefore(entry.root, cursor);
+  const activeItems = [];
+  const completedItems = [];
+  for (const item of visible) {
+    if (item.state === 'completed') {
+      completedItems.push(item);
     } else {
-      cursor = cursor.nextElementSibling;
+      activeItems.push(item);
     }
   }
+
+  syncKeyedList(dom.activeList, activeNodeMap, activeItems, buildActiveModule, patchActiveModule);
+  dom.activeList.classList.toggle('hidden', activeItems.length === 0);
+
+  syncKeyedList(dom.historyList, historyNodeMap, completedItems, buildHistoryRow, patchHistoryRow);
 
   if (filtered.length === 0) {
     dom.emptyState.classList.remove('hidden');
-    if (searchQuery.trim()) {
+    if (searchQuery.trim() || activeCategory !== 'all') {
       dom.emptyTitle.textContent = t('emptySearchTitle');
       dom.emptySub.textContent = t('emptySearchSub');
     } else if (activeFilter === 'incomplete') {
@@ -655,31 +728,7 @@ function renderAll() {
   renderTaskList();
 }
 
-// Smooth horizontal scroll & dynamic edge-fade mask for category chips
-function updateCategoryFadeMask() {
-  const el = dom.categoryTabs;
-  const maxScroll = el.scrollWidth - el.clientWidth;
-  if (maxScroll <= 2) {
-    el.classList.remove('fade-left', 'fade-right', 'fade-both');
-    return;
-  }
-  const hasLeft = el.scrollLeft > 3;
-  const hasRight = el.scrollLeft < maxScroll - 3;
-  el.classList.toggle('fade-both', hasLeft && hasRight);
-  el.classList.toggle('fade-left', hasLeft && !hasRight);
-  el.classList.toggle('fade-right', !hasLeft && hasRight);
-}
-
-dom.categoryTabs.addEventListener('scroll', updateCategoryFadeMask, { passive: true });
-dom.categoryTabs.addEventListener('wheel', (e) => {
-  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-    e.preventDefault();
-    dom.categoryTabs.scrollLeft += e.deltaY;
-  }
-}, { passive: false });
-window.addEventListener('resize', updateCategoryFadeMask);
-
-// Toolbar & Drawer event bindings
+// Toolbar & Drawer bindings
 dom.btnToggleAdd.addEventListener('click', () => {
   const willShow = dom.drawerAdd.classList.contains('hidden');
   dom.drawerAdd.classList.toggle('hidden', !willShow);
@@ -811,21 +860,33 @@ dom.btnReconnect.addEventListener('click', async () => {
   }
 });
 
+function syncSearchIndicator() {
+  const hasVal = searchQuery.length > 0;
+  dom.btnClearSearch.classList.toggle('hidden', !hasVal);
+  if (dom.searchKbd) dom.searchKbd.classList.toggle('hidden', hasVal);
+}
+
 dom.inputSearch.addEventListener('input', () => {
   searchQuery = dom.inputSearch.value;
-  dom.btnClearSearch.classList.toggle('hidden', !searchQuery);
-  visibleLimit = 60;
+  syncSearchIndicator();
+  visibleLimit = 80;
   renderTaskList();
 });
 
 dom.btnClearSearch.addEventListener('click', () => {
   dom.inputSearch.value = '';
   searchQuery = '';
-  dom.btnClearSearch.classList.add('hidden');
+  syncSearchIndicator();
   renderTaskList();
 });
 
-// Keyboard shortcuts: `/` focuses search, `Escape` clears search or closes drawers
+dom.selectCategory.addEventListener('change', () => {
+  activeCategory = dom.selectCategory.value || 'all';
+  dom.selectCategory.classList.toggle('is-filtered', activeCategory !== 'all');
+  visibleLimit = 80;
+  renderTaskList();
+});
+
 document.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
@@ -835,7 +896,7 @@ document.addEventListener('keydown', (e) => {
     if (document.activeElement === dom.inputSearch && dom.inputSearch.value) {
       dom.inputSearch.value = '';
       searchQuery = '';
-      dom.btnClearSearch.classList.add('hidden');
+      syncSearchIndicator();
       renderTaskList();
     } else {
       dom.drawerAdd.classList.add('hidden');
@@ -847,38 +908,24 @@ document.addEventListener('keydown', (e) => {
 });
 
 dom.primaryTabs.addEventListener('click', (e) => {
-  const btn = e.target.closest('.seg-tab');
+  const btn = e.target.closest('.nav-tab');
   if (!btn) return;
   activeFilter = btn.dataset.filter || 'all';
-  for (const el of dom.primaryTabs.querySelectorAll('.seg-tab')) {
+  for (const el of dom.primaryTabs.querySelectorAll('.nav-tab')) {
     el.classList.toggle('active', el === btn);
   }
-  visibleLimit = 60;
-  renderTaskList();
-});
-
-dom.categoryTabs.addEventListener('click', (e) => {
-  const chip = e.target.closest('.cat-chip');
-  if (!chip) return;
-  activeCategory = chip.dataset.cat || 'all';
-  for (const el of dom.categoryTabs.querySelectorAll('.cat-chip')) {
-    el.classList.toggle('active', el === chip);
-  }
-  chip.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-  visibleLimit = 60;
+  visibleLimit = 80;
   renderTaskList();
 });
 
 dom.btnLoadMore.addEventListener('click', () => {
-  visibleLimit += 80;
+  visibleLimit += 100;
   renderTaskList();
 });
 
-// Initial static pass
 applyTheme(currentSettings.theme);
 applyStaticTranslations();
 
-// Connect streaming port to MV3 background worker
 function connectBackgroundStream() {
   chrome.storage.local.get(['cachedSnapshot', 'settings']).then((stored) => {
     if (stored.settings) {
