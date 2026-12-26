@@ -12,6 +12,8 @@ public static class IdmActions
     private const int IDM_CMD_STOP_DOWNLOAD = 32774;
     private const int IDM_CMD_DOWNLOAD_NOW = 32776;
 
+    private const uint LVM_GETSELECTEDCOUNT = 0x1032;
+    private const uint LVM_GETITEMSTATE = 0x102C;
     private const uint LVM_GETITEMCOUNT = 0x1004;
     private const uint LVM_ENSUREVISIBLE = 0x1013;
     private const uint LVM_SETITEMSTATE = 0x102B;
@@ -309,49 +311,44 @@ public static class IdmActions
         return name;
     }
 
-    public static (bool Ok, string Code, string Message) ResumeTask(
-        IdmRegistryReader reader,
-        IdmLiveMonitor monitor,
-        string exePath,
-        int taskId)
-    {
-        var probe = monitor.ProbeLiveIdm();
-        if (probe.MainWnd != IntPtr.Zero && probe.ListViewHwnd != IntPtr.Zero && probe.Pid > 0)
-        {
-            if (TrySelectTaskRowInListView(probe.Pid, probe.ListViewHwnd, taskId))
-            {
-                PostMessage(probe.MainWnd, WM_COMMAND, (IntPtr)IDM_CMD_DOWNLOAD_NOW, IntPtr.Zero);
-                return (true, "task_resumed", $"Resumed task #{taskId} in IDM");
-            }
-        }
-
-        // Fallback if IDM is not running yet: re-dispatch task URL or wake IDM
-        var task = reader.ReadSingleTask(taskId);
-        if (task is not null && !string.IsNullOrWhiteSpace(task.Url))
-        {
-            return AddDownload(task.Url, task.Referer, task.FileName, null, null, silent: true, exePath);
-        }
-
-        return OpenIdmWindow(monitor, exePath, taskId);
-    }
-
-    public static (bool Ok, string Code, string Message) PauseTask(
-        IdmLiveMonitor monitor,
-        int taskId)
+    public static (bool Ok, string Code, string Message) SetPaused(
+        IdmRegistryReader reader, IdmLiveMonitor monitor, int taskId, bool pause)
     {
         var probe = monitor.ProbeLiveIdm();
         if (probe.MainWnd == IntPtr.Zero || probe.ListViewHwnd == IntPtr.Zero || probe.Pid == 0)
-        {
             return (false, "err_idm_not_running", "IDM is not currently running");
-        }
+
+        var before = reader.ReadSingleTask(taskId);
+        if (before is null || !probe.Rows.ContainsKey(taskId))
+            return (false, "err_task_not_found", $"Task #{taskId} not found in IDM list");
+
+        // Never issue a toggle against stale UI state or re-submit the URL as a new task.
+        if (before.RawRegStatus == 3 || (pause ? before.RawRegStatus != 1 : before.RawRegStatus == 1))
+            return (false, "err_task_state_changed", "Task state changed. Check the refreshed list.");
 
         if (!TrySelectTaskRowInListView(probe.Pid, probe.ListViewHwnd, taskId))
+            return (false, "err_task_not_found", $"Could not select task #{taskId}");
+
+        int command = pause ? IDM_CMD_STOP_DOWNLOAD : IDM_CMD_DOWNLOAD_NOW;
+        if (!PostMessage(probe.MainWnd, WM_COMMAND, (IntPtr)command, IntPtr.Zero))
+            return (false, "err_control_failed", "Could not send the command to IDM");
+
+        // Posting the menu command is asynchronous. Confirm the original ID, not
+        // the current selection, and stay within the extension's six-second RPC timeout.
+        var timer = Stopwatch.StartNew();
+        while (timer.ElapsedMilliseconds < 3000)
         {
-            return (false, "err_task_not_found", $"Task #{taskId} not found in IDM list");
+            Thread.Sleep(100);
+            var current = reader.ReadSingleTask(taskId);
+            if (current is null || current.RawRegStatus == 3)
+                return (false, "err_task_state_changed", "Task state changed. Check the refreshed list.");
+            if (pause && current.RawRegStatus == 2)
+                return (true, "task_paused", $"Paused task #{taskId} in IDM");
+            if (!pause && current.RawRegStatus == 1)
+                return (true, "task_resumed", $"Resumed task #{taskId} in IDM");
         }
 
-        PostMessage(probe.MainWnd, WM_COMMAND, (IntPtr)IDM_CMD_STOP_DOWNLOAD, IntPtr.Zero);
-        return (true, "task_paused", $"Paused task #{taskId} in IDM");
+        return (false, "err_control_failed", "IDM did not confirm the change. Check the task in IDM.");
     }
 
     private static bool TrySelectTaskRowInListView(uint pid, IntPtr hLv, int targetTaskId)
@@ -381,9 +378,10 @@ public static class IdmActions
                     Array.Clear(buf, 0, buf.Length);
                     BitConverter.GetBytes(LVIF_PARAM).CopyTo(buf, 0);
                     BitConverter.GetBytes(r).CopyTo(buf, 4);
-                    WriteProcessMemory(hProc, mem, buf, (uint)structSize, out _);
-                    SendMessage(hLv, LVM_GETITEMW, IntPtr.Zero, mem);
-                    ReadProcessMemory(hProc, mem, buf, (uint)structSize, out _);
+                    if (!WriteProcessMemory(hProc, mem, buf, (uint)structSize, out _) ||
+                        SendMessage(hLv, LVM_GETITEMW, IntPtr.Zero, mem) == IntPtr.Zero ||
+                        !ReadProcessMemory(hProc, mem, buf, (uint)structSize, out _))
+                        return false;
                     if (BitConverter.ToInt32(buf, lParamOffset) == targetTaskId)
                     {
                         matchedRow = r;
@@ -396,13 +394,17 @@ public static class IdmActions
                     Array.Clear(buf, 0, buf.Length);
                     BitConverter.GetBytes(0u).CopyTo(buf, 12);
                     BitConverter.GetBytes(LVIS_SELECTED | LVIS_FOCUSED).CopyTo(buf, 16);
-                    WriteProcessMemory(hProc, mem, buf, (uint)structSize, out _);
-                    SendMessage(hLv, LVM_SETITEMSTATE, (IntPtr)(-1), mem);
+                    if (!WriteProcessMemory(hProc, mem, buf, (uint)structSize, out _) ||
+                        SendMessage(hLv, LVM_SETITEMSTATE, (IntPtr)(-1), mem) == IntPtr.Zero)
+                        return false;
 
                     BitConverter.GetBytes(LVIS_SELECTED | LVIS_FOCUSED).CopyTo(buf, 12);
                     BitConverter.GetBytes(LVIS_SELECTED | LVIS_FOCUSED).CopyTo(buf, 16);
-                    WriteProcessMemory(hProc, mem, buf, (uint)structSize, out _);
-                    SendMessage(hLv, LVM_SETITEMSTATE, (IntPtr)matchedRow, mem);
+                    if (!WriteProcessMemory(hProc, mem, buf, (uint)structSize, out _) ||
+                        SendMessage(hLv, LVM_SETITEMSTATE, (IntPtr)matchedRow, mem) == IntPtr.Zero ||
+                        SendMessage(hLv, LVM_GETSELECTEDCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32() != 1 ||
+                        SendMessage(hLv, LVM_GETITEMSTATE, (IntPtr)matchedRow, (IntPtr)LVIS_SELECTED) == IntPtr.Zero)
+                        return false;
                     SendMessage(hLv, LVM_ENSUREVISIBLE, (IntPtr)matchedRow, IntPtr.Zero);
                     return true;
                 }

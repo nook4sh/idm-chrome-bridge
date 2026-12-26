@@ -213,19 +213,23 @@ public sealed class IdmLiveMonitor
                 item.Progress = Math.Round(Math.Clamp(item.DownloadedBytes * 100.0 / item.TotalBytes, 0.0, 100.0), 2);
             }
 
-            bool hasTransferRate = !string.IsNullOrWhiteSpace(lvRate);
+            long parsedRate = ParseSpeedBytesPerSec(lvRate);
             bool isActivePhase = IsActivePhaseStatus(lvStatus);
             bool hasMatchingProgressWnd = isRunning && activeDialogTitles.Any(t =>
                 !string.IsNullOrWhiteSpace(item.FileName) &&
                 t.Contains(item.FileName, StringComparison.OrdinalIgnoreCase));
             bool hasLiveDiskFlow = isRunning && (diskSpeedBps > 0 || diskRecentlyModified);
 
-            if (isRunning && (hasTransferRate || isActivePhase || hasMatchingProgressWnd || hasLiveDiskFlow))
+            // A paused dialog stays open. The last disk write can also remain "recent"
+            // for several polls. Neither is evidence against a recorded stop or failure.
+            bool failed = IsErrorStatus(lvStatus) ||
+                (item.RawRegStatus == 0 && IsErrorStatus(item.LastResult));
+            if (!item.HasStoppedResult && !failed && isRunning &&
+                (parsedRate > 0 || isActivePhase || hasMatchingProgressWnd || hasLiveDiskFlow))
             {
                 item.State = "downloading";
                 item.LiveSpeedText = lvRate;
                 item.EtaText = lvLeft;
-                long parsedRate = ParseSpeedBytesPerSec(lvRate);
                 item.SpeedBytesPerSec = parsedRate > 0 ? parsedRate : diskSpeedBps;
                 item.StatusText = !string.IsNullOrWhiteSpace(lvStatus)
                     ? lvStatus
@@ -233,7 +237,7 @@ public sealed class IdmLiveMonitor
                 activeCount++;
                 incompleteCount++;
             }
-            else if (IsErrorStatus(lvStatus))
+            else if (failed)
             {
                 item.State = "error";
                 item.StatusText = "Error";
@@ -242,7 +246,7 @@ public sealed class IdmLiveMonitor
                 item.SpeedBytesPerSec = 0;
                 incompleteCount++;
             }
-            else if (item.InQueue && item.DownloadedBytes == 0 && string.IsNullOrWhiteSpace(item.LastResult))
+            else if (!item.HasStoppedResult && item.InQueue && item.DownloadedBytes == 0 && string.IsNullOrWhiteSpace(item.LastResult))
             {
                 item.State = "queued";
                 item.StatusText = "Queued";
@@ -254,6 +258,8 @@ public sealed class IdmLiveMonitor
             else
             {
                 item.State = "paused";
+                // IDM also writes "cancelled by user" for its own Pause button.
+                if (item.RawRegStatus == 2) item.LastResult = string.Empty;
                 item.StatusText = item.Progress > 0 ? $"Paused ({item.Progress:0.##}%)" : "Paused";
                 item.LiveSpeedText = string.Empty;
                 item.EtaText = string.Empty;
@@ -518,6 +524,11 @@ public sealed class IdmLiveMonitor
     private static bool IsErrorStatus(string s)
     {
         if (string.IsNullOrWhiteSpace(s)) return false;
+        if (s.Contains("Cannot download", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Cannot connect", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("timed out", StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(s, @"HTTP/\d+(?:\.\d+)?\s+[45]\d\d\b", RegexOptions.IgnoreCase))
+            return true;
         string[] keywords = ["Error", "错误", "錯誤", "失败", "失敗", "エラー", "Ошибка", "Erreur", "Fehler", "오류"];
         foreach (var kw in keywords)
         {

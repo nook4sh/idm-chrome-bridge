@@ -252,22 +252,27 @@ public static class Program
             }
 
             case "resume_task":
-            {
-                if (!req.TaskId.HasValue)
-                    return ErrorResponse(req.RequestId, "err_missing_param", "Missing taskId");
-
-                var snap = CaptureSnapshot(maxCompletedTasks: 1);
-                (bool ok, string code, string msg) = IdmActions.ResumeTask(RegistryReader, LiveMonitor, snap.Env.ExePath, req.TaskId.Value);
-                return new OutboundMessage { Type = "response", RequestId = req.RequestId, Ok = ok, Code = code, Message = msg };
-            }
-
             case "pause_task":
             {
                 if (!req.TaskId.HasValue)
                     return ErrorResponse(req.RequestId, "err_missing_param", "Missing taskId");
 
-                (bool ok, string code, string msg) = IdmActions.PauseTask(LiveMonitor, req.TaskId.Value);
-                return new OutboundMessage { Type = "response", RequestId = req.RequestId, Ok = ok, Code = code, Message = msg };
+                bool pause = action == "pause_task";
+                var result = IdmActions.SetPaused(RegistryReader, LiveMonitor, req.TaskId.Value, pause);
+                var snapshot = CaptureSnapshot(maxCompletedTasks: 300);
+                var state = snapshot.Tasks.FirstOrDefault(task => task.Id == req.TaskId.Value)?.State;
+                if (result.Ok && state != (pause ? "paused" : "downloading"))
+                    result = (false, "err_task_state_changed", "Task state changed. Check the refreshed list.");
+
+                return new OutboundMessage
+                {
+                    Type = "response",
+                    RequestId = req.RequestId,
+                    Ok = result.Ok,
+                    Code = result.Code,
+                    Message = result.Message,
+                    Snapshot = snapshot
+                };
             }
 
             case "add_download":

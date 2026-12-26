@@ -106,6 +106,15 @@ assert.equal(snapRes.ok, true);
 assert.ok(Array.isArray(snapRes.snapshot.tasks));
 console.log(`[test:host] ✓ RPC get_snapshot succeeded in ${dtSnap}ms`);
 
+// A nonexistent task must not cause a stop command against IDM's current selection.
+sendNativeMessage({ requestId: 'pause_missing', action: 'pause_task', taskId: -1 });
+const missing = await nextMessage();
+assert.equal(missing.requestId, 'pause_missing');
+assert.equal(missing.ok, false);
+assert.ok(['err_task_not_found', 'err_idm_not_running'].includes(missing.code));
+assert.equal(missing.snapshot.ok, true);
+console.log('[test:host] ✓ Invalid pause rejected with a refreshed snapshot');
+
 // Test structured error code on unknown action
 sendNativeMessage({ requestId: 'err_3', action: 'non_existent_action' });
 const errRes = await nextMessage();

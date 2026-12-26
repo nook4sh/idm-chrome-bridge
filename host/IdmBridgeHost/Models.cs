@@ -59,6 +59,11 @@ public sealed class IdmTaskItem
     [JsonIgnore]
     public int RawRegStatus { get; set; }
 
+    // IDM 6.43 can retain a transfer rate and ETA in the list after it stops.
+    [JsonIgnore]
+    public bool HasStoppedResult => RawRegStatus == 2 ||
+        (RawRegStatus == 0 && !string.IsNullOrWhiteSpace(LastResult));
+
     public IdmTaskItem Clone() => (IdmTaskItem)MemberwiseClone();
 }
 
