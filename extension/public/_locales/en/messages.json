@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "IDM Download Bridge"
+  },
+  "extDescription": {
+    "message": "View and manage Internet Download Manager (IDM) downloads inside Chrome with real-time progress, floating HUD, and instant file actions."
+  },
+  "actionTitle": {
+    "message": "IDM Download Center"
+  }
+}
